@@ -4,12 +4,19 @@ import type {
   WorkflowRunRecord,
 } from '@flowforge/shared';
 
-export const API_URL =
-  import.meta.env.VITE_API_URL ?? 'http://localhost:3001';
+export const API_URL = (import.meta.env.VITE_API_URL ?? '').trim();
 
-export const WS_URL =
-  import.meta.env.VITE_WS_URL ??
-  API_URL.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+export const WS_URL = (() => {
+  const configured = (import.meta.env.VITE_WS_URL ?? '').trim();
+  if (configured) {
+    return configured;
+  }
+  if (API_URL) {
+    return API_URL.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+  }
+  const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${wsProtocol}//${window.location.host}`;
+})();
 
 export interface StarterTemplateDto {
   key: string;
