@@ -8,3 +8,13 @@ body,
   height: 100%;
   margin: 0;
 }
+
+.react-flow__controls-button {
+  background-color: #111827 !important;
+  border-bottom-color: #263147 !important;
+  color: #cbd5e1 !important;
+}
+
+.react-flow__controls-button:hover {
+  background-color: #1a2234 !important;
+}
