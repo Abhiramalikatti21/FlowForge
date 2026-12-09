@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type {
   ConditionNodeData,
   ConditionOperator,
@@ -39,11 +40,51 @@ export function NodeConfigForm({
   data,
   onChange,
 }: NodeConfigFormProps) {
+  const [headersDraft, setHeadersDraft] = useState('');
+  const [headersError, setHeadersError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (nodeType === 'http_fetch') {
+      const headers = (data as HttpFetchNodeData).headers;
+      setHeadersDraft(
+        headers && Object.keys(headers).length > 0
+          ? JSON.stringify(headers, null, 2)
+          : ''
+      );
+      setHeadersError(null);
+    }
+  }, [nodeId, nodeType]);
+
   const updateField = <K extends string>(key: K, value: unknown) => {
     onChange({
       ...data,
       [key]: value,
     } as WorkflowNodeData);
+  };
+
+  const handleHeadersChange = (raw: string) => {
+    setHeadersDraft(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setHeadersError(null);
+      updateField('headers', undefined);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setHeadersError('Headers must be a JSON object (e.g. {"Accept": "application/json"}).');
+        return;
+      }
+      const normalized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        normalized[k] = String(v);
+      }
+      setHeadersError(null);
+      updateField('headers', normalized);
+    } catch {
+      setHeadersError('Invalid JSON format.');
+    }
   };
 
   return (
@@ -114,6 +155,23 @@ export function NodeConfigForm({
               placeholder="https://api.example.com/data or {{input}}"
               className={`${INPUT_CLASS} mt-1 font-mono`}
             />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Headers (Optional JSON)</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={3}
+              value={headersDraft}
+              onChange={(e) => handleHeadersChange(e.target.value)}
+              placeholder='{"Authorization": "Bearer ..."}'
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+            {headersError && (
+              <p className="mt-1 text-[10px] text-rose-400">{headersError}</p>
+            )}
           </div>
 
           {(data as HttpFetchNodeData).method === 'POST' && (

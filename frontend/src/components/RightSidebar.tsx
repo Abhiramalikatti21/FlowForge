@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Trash2 } from 'lucide-react';
+import { Check, Code2, Copy, Eye, Trash2 } from 'lucide-react';
 import type {
   NodeType,
+  OutputNodeData,
   WorkflowNodeData,
   WorkflowRunRecord,
 } from '@flowforge/shared';
 import { NODE_META_MAP } from '../constants/nodes';
 import { useNodeRuntimeState } from '../context/ExecutionContext';
 import type { FlowNode } from './CustomNode';
+import { MarkdownViewer } from './MarkdownViewer';
 import { NodeConfigForm } from './NodeConfigForm';
 import { NodeIcon } from './NodeIcon';
 import { ResizeHandle } from './ResizeHandle';
@@ -57,11 +59,21 @@ export function RightSidebar({
   onClearSelectedRun,
 }: RightSidebarProps) {
   const [copied, setCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
   const [configPercent, setConfigPercent] = useState<number>(
     loadSavedInspectorPercent
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const runtime = useNodeRuntimeState(selectedNode?.id ?? '');
+
+  useEffect(() => {
+    if (!selectedNode) return;
+    const isJsonOutput =
+      (selectedNode.type === 'output' &&
+        (selectedNode.data as OutputNodeData).format === 'json') ||
+      selectedNode.type === 'http_fetch';
+    setViewMode(isJsonOutput ? 'raw' : 'preview');
+  }, [selectedNode?.id, selectedNode?.type]);
 
   useEffect(() => {
     try {
@@ -199,23 +211,52 @@ export function RightSidebar({
             </div>
 
             {runtime.output && (
-              <button
-                type="button"
-                onClick={() => void handleCopyOutput(runtime.output!)}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition hover:bg-surface hover:text-white"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-400" />
-                    <span className="text-emerald-400">Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-1">
+                <div className="flex overflow-hidden rounded border border-border bg-surface text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('preview')}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 transition ${
+                      viewMode === 'preview'
+                        ? 'bg-indigo-500/25 text-indigo-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Eye className="h-2.5 w-2.5" />
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('raw')}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 transition ${
+                      viewMode === 'raw'
+                        ? 'bg-indigo-500/25 text-indigo-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Code2 className="h-2.5 w-2.5" />
+                    Raw
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyOutput(runtime.output!)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition hover:bg-surface hover:text-white"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-400" />
+                      <span className="text-emerald-400">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
             )}
           </div>
 
@@ -224,9 +265,15 @@ export function RightSidebar({
               {runtime.error}
             </div>
           ) : runtime.output !== undefined ? (
-            <pre className="mt-2 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
-              {runtime.output || '(empty output)'}
-            </pre>
+            viewMode === 'preview' && runtime.output.trim().length > 0 ? (
+              <div className="mt-2 min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-canvas p-3">
+                <MarkdownViewer content={runtime.output} />
+              </div>
+            ) : (
+              <pre className="mt-2 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
+                {runtime.output || '(empty output)'}
+              </pre>
+            )
           ) : (
             <p className="mt-2 rounded-lg border border-dashed border-border p-3 text-center text-[11px] text-slate-500">
               Status:{' '}

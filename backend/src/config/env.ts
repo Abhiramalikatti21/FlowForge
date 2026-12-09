@@ -5,8 +5,12 @@ export interface EnvConfig {
   host: string;
   databaseUrl: string;
   corsOrigin: string;
+  llmProvider: 'gemini' | 'openai';
   geminiApiKey: string;
   geminiModel: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  openaiBaseUrl: string;
 }
 
 export const env: EnvConfig = {
@@ -16,6 +20,11 @@ export const env: EnvConfig = {
     process.env.DATABASE_URL ??
     'postgresql://flowforge:flowforge_secret@localhost:5432/flowforge',
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
+  llmProvider:
+    process.env.LLM_PROVIDER?.toLowerCase() === 'openai' ? 'openai' : 'gemini',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
   geminiModel: process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
+  openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+  openaiModel: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+  openaiBaseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
 };

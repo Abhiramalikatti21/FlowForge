@@ -1,9 +1,12 @@
+import { useRef, type ChangeEvent } from 'react';
 import {
+  Download,
   History,
   Loader2,
   Play,
   Plus,
   Save,
+  Upload,
   Workflow,
 } from 'lucide-react';
 
@@ -18,6 +21,8 @@ interface TopBarProps {
   onSave: () => void;
   onRun: () => void;
   onNewWorkflow: () => void;
+  onExportJson: () => void;
+  onImportJsonFile: (file: File) => void;
   healthStatus: 'checking' | 'ok' | 'error';
 }
 
@@ -32,8 +37,20 @@ export function TopBar({
   onSave,
   onRun,
   onNewWorkflow,
+  onExportJson,
+  onImportJsonFile,
   healthStatus,
 }: TopBarProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      onImportJsonFile(file);
+    }
+    event.target.value = '';
+  };
+
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-panel px-4">
       <div className="flex items-center gap-3">
@@ -55,7 +72,7 @@ export function TopBar({
             onChange={(e) => onChangeName(e.target.value)}
             placeholder="Untitled Workflow"
             aria-label="Workflow title"
-            className="w-48 rounded-md border border-transparent bg-surface/60 px-2.5 py-1 text-sm font-medium text-slate-100 outline-none transition hover:border-border focus:border-indigo-500 focus:bg-surface sm:w-64"
+            className="w-44 rounded-md border border-transparent bg-surface/60 px-2.5 py-1 text-sm font-medium text-slate-100 outline-none transition hover:border-border focus:border-indigo-500 focus:bg-surface sm:w-64"
           />
           {isDirty && (
             <span
@@ -86,6 +103,34 @@ export function TopBar({
           </span>
         </div>
 
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          title="Import workflow JSON"
+          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Import</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onExportJson}
+          title="Export workflow JSON"
+          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:bg-slate-800"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Export</span>
+        </button>
+
         <button
           type="button"
           onClick={onNewWorkflow}
@@ -99,6 +144,7 @@ export function TopBar({
           type="button"
           onClick={onSave}
           disabled={isSaving}
+          title="Save workflow (Ctrl+S)"
           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-indigo-400/60 hover:bg-slate-800 disabled:opacity-50"
         >
           {isSaving ? (
@@ -113,6 +159,7 @@ export function TopBar({
           type="button"
           onClick={onRun}
           disabled={isRunning}
+          title="Run workflow (Ctrl+Enter)"
           className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isRunning ? (

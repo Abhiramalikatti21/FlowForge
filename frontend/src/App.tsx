@@ -521,6 +521,16 @@ function FlowForgeWorkspace() {
         const isCycle =
           (err.cycleNodeIds && err.cycleNodeIds.length > 0) ||
           /cycle/i.test(err.message);
+        if (isCycle && err.cycleNodeIds && err.cycleNodeIds.length > 0) {
+          const cycleStates: Record<string, NodeRuntimeState> = {};
+          for (const cycleId of err.cycleNodeIds) {
+            cycleStates[cycleId] = {
+              status: 'error',
+              error: 'Cycle detected: break loop to run DAG.',
+            };
+          }
+          setNodeStates(cycleStates);
+        }
         addToast(
           'error',
           isCycle ? 'Cycle Detected (400)' : 'Invalid Workflow Graph (400)',
@@ -715,6 +725,168 @@ function FlowForgeWorkspace() {
     setNodeStates({});
   }, []);
 
+  const handleExportJson = useCallback(() => {
+    const payload = {
+      name: workflowName,
+      description: workflowDesc,
+      graph_json: toSharedGraph(nodes, edges),
+    };
+    const slug = (workflowName || 'workflow')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${slug || 'workflow'}.flowforge.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    addToast('success', 'Workflow exported', 'Downloaded .flowforge.json');
+  }, [addToast, edges, nodes, workflowDesc, workflowName]);
+
+  const handleImportJsonFile = useCallback(
+    async (file: File) => {
+      try {
+        const raw = await file.text();
+        const parsed = JSON.parse(raw) as {
+          name?: string;
+          description?: string;
+          graph_json?: WorkflowGraph;
+          nodes?: WorkflowNode[];
+          edges?: WorkflowEdge[];
+        };
+
+        const graph: WorkflowGraph | undefined = parsed.graph_json
+          ? parsed.graph_json
+          : parsed.nodes && parsed.edges
+            ? { nodes: parsed.nodes, edges: parsed.edges }
+            : undefined;
+
+        if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+          throw new Error('JSON must contain graph_json with nodes and edges.');
+        }
+
+        const importedName =
+          parsed.name?.trim() || file.name.replace(/\.json$/i, '');
+        const created = await api.createWorkflow({
+          name: importedName,
+          description: parsed.description ?? '',
+          graph_json: graph,
+        });
+        setWorkflows((curr) => [created, ...curr]);
+        loadWorkflowIntoCanvas(created);
+        addToast('success', 'Workflow imported', `Loaded "${created.name}".`);
+      } catch (err) {
+        addToast(
+          'error',
+          'Import failed',
+          err instanceof Error ? err.message : 'Invalid workflow JSON file.'
+        );
+      }
+    },
+    [addToast, loadWorkflowIntoCanvas]
+  );
+
+  // Keyboard shortcuts: Ctrl/Cmd+S to save, Ctrl/Cmd+Enter to run
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void saveWorkflow(false);
+      } else if (event.key === 'Enter' && !isRunning) {
+        event.preventDefault();
+        void handleRun();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleRun, isRunning, saveWorkflow]);
+
+  const styledEdges = useMemo<Edge[]>(() => {
+    return edges.map((edge) => {
+      const sourceState = nodeStates[edge.source]?.status ?? 'idle';
+      const targetState = nodeStates[edge.target]?.status ?? 'idle';
+
+      const baseLabel =
+        edge.sourceHandle === 'true'
+          ? 'true'
+          : edge.sourceHandle === 'false'
+            ? 'false'
+            : undefined;
+
+      if (targetState === 'running') {
+        return {
+          ...edge,
+          animated: true,
+          label: baseLabel,
+          labelStyle: { fill: '#93c5fd', fontSize: 10, fontWeight: 600 },
+          labelBgStyle: { fill: '#0b0f17', fillOpacity: 0.85 },
+          style: { stroke: '#3b82f6', strokeWidth: 2.5 },
+        };
+      }
+
+      if (targetState === 'skipped' || sourceState === 'skipped') {
+        return {
+          ...edge,
+          animated: false,
+          label: baseLabel,
+          labelStyle: { fill: '#64748b', fontSize: 10 },
+          labelBgStyle: { fill: '#0b0f17', fillOpacity: 0.75 },
+          style: {
+            stroke: '#334155',
+            strokeWidth: 1.5,
+            strokeDasharray: '5 5',
+            opacity: 0.5,
+          },
+        };
+      }
+
+      if (targetState === 'error' || sourceState === 'error') {
+        return {
+          ...edge,
+          animated: false,
+          label: baseLabel,
+          labelStyle: { fill: '#fda4af', fontSize: 10, fontWeight: 600 },
+          labelBgStyle: { fill: '#0b0f17', fillOpacity: 0.85 },
+          style: { stroke: '#f43f5e', strokeWidth: 2 },
+        };
+      }
+
+      if (sourceState === 'success' && targetState === 'success') {
+        return {
+          ...edge,
+          animated: false,
+          label: baseLabel,
+          labelStyle: { fill: '#6ee7b7', fontSize: 10, fontWeight: 600 },
+          labelBgStyle: { fill: '#0b0f17', fillOpacity: 0.85 },
+          style: { stroke: '#10b981', strokeWidth: 2.5 },
+        };
+      }
+
+      return {
+        ...edge,
+        animated: false,
+        label: baseLabel,
+        labelStyle: {
+          fill:
+            edge.sourceHandle === 'true'
+              ? '#6ee7b7'
+              : edge.sourceHandle === 'false'
+                ? '#fda4af'
+                : '#94a3b8',
+          fontSize: 10,
+          fontWeight: 600,
+        },
+        labelBgStyle: { fill: '#0b0f17', fillOpacity: 0.85 },
+        style: { stroke: '#6366f1', strokeWidth: 2 },
+      };
+    });
+  }, [edges, nodeStates]);
+
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
     [nodes, selectedNodeId]
@@ -739,6 +911,8 @@ function FlowForgeWorkspace() {
           onSave={() => void saveWorkflow(false)}
           onRun={() => void handleRun()}
           onNewWorkflow={handleNewWorkflow}
+          onExportJson={handleExportJson}
+          onImportJsonFile={(file) => void handleImportJsonFile(file)}
           healthStatus={healthStatus}
         />
 
@@ -765,7 +939,7 @@ function FlowForgeWorkspace() {
 
           <WorkflowCanvas
             nodes={nodes}
-            edges={edges}
+            edges={styledEdges}
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onConnect={handleConnect}

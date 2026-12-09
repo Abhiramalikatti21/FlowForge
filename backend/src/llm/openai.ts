@@ -1,0 +1,89 @@
+import { env } from '../config/env.js';
+import type { LLMGenerateRequest, LLMProvider } from './provider.js';
+
+interface OpenAIChatResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+    };
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
+export class OpenAIProvider implements LLMProvider {
+  public readonly name = 'openai';
+  private readonly apiKey: string;
+  private readonly defaultModel: string;
+  private readonly baseUrl: string;
+
+  constructor(
+    apiKey: string = env.openaiApiKey,
+    defaultModel: string = env.openaiModel,
+    baseUrl: string = env.openaiBaseUrl
+  ) {
+    this.apiKey = apiKey.trim();
+    this.defaultModel = defaultModel;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  async generate(request: LLMGenerateRequest): Promise<string> {
+    if (!this.apiKey || this.apiKey === 'your_openai_api_key_here') {
+      throw new Error(
+        'OPENAI_API_KEY is missing or unconfigured. Add a valid OPENAI_API_KEY to your environment and restart the backend.'
+      );
+    }
+
+    const model = request.model?.trim() || this.defaultModel;
+    const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
+
+    if (request.systemInstruction?.trim()) {
+      messages.push({
+        role: 'system',
+        content: request.systemInstruction.trim(),
+      });
+    }
+    messages.push({
+      role: 'user',
+      content: request.prompt,
+    });
+
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      temperature:
+        typeof request.temperature === 'number' ? request.temperature : 0.4,
+    };
+
+    if (request.responseMimeType === 'application/json') {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const response = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    const payload = (await response.json()) as OpenAIChatResponse;
+    if (!response.ok) {
+      throw new Error(
+        `OpenAI API error (${response.status}): ${
+          payload.error?.message || response.statusText
+        }`
+      );
+    }
+
+    const text = payload.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      throw new Error('OpenAI API returned an empty response.');
+    }
+
+    return text;
+  }
+}

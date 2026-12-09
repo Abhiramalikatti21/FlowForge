@@ -381,4 +381,39 @@ describe('DAG Execution Runner', () => {
     });
     expect(result.outputs['out']).toBeUndefined();
   });
+
+  it('executes independent parallel branches concurrently in the same wave and merges outputs', async () => {
+    const graph: WorkflowGraph = {
+      nodes: [
+        { id: 'in', type: 'input', position: { x: 0, y: 0 }, data: { label: 'Input', value: 'FlowForge' } },
+        { id: 'branch_a', type: 'llm_generate', position: { x: 200, y: -80 }, data: { label: 'Branch A', promptTemplate: 'A:{{input}}' } },
+        { id: 'branch_b', type: 'llm_generate', position: { x: 200, y: 80 }, data: { label: 'Branch B', promptTemplate: 'B:{{input}}' } },
+        { id: 'out', type: 'output', position: { x: 400, y: 0 }, data: { label: 'Merge Output' } },
+      ],
+      edges: [
+        { id: 'e1', source: 'in', target: 'branch_a' },
+        { id: 'e2', source: 'in', target: 'branch_b' },
+        { id: 'e3', source: 'branch_a', target: 'out' },
+        { id: 'e4', source: 'branch_b', target: 'out' },
+      ],
+    };
+
+    const startTimes: Record<string, number> = {};
+    const result = await executeWorkflowGraph({
+      runId: 'run-parallel-1',
+      graph,
+      executors: {
+        llm_generate: async ({ node, resolvedData }) => {
+          startTimes[node.id] = Date.now();
+          await new Promise((r) => setTimeout(r, 45));
+          return { output: (resolvedData as LlmGenerateNodeData).promptTemplate };
+        },
+      },
+    });
+
+    expect(result.status).toBe('completed');
+    expect(result.outputs['out']).toBe('A:FlowForge\n\nB:FlowForge');
+    // Both branches must start within a few ms of each other (concurrent wave)
+    expect(Math.abs(startTimes['branch_a'] - startTimes['branch_b'])).toBeLessThan(25);
+  });
 });

@@ -6,7 +6,7 @@ import { pool, waitForDatabase } from './db/pool.js';
 import { runMigrations } from './db/migrate.js';
 import { seedStarterWorkflows } from './db/seed.js';
 import { createNodeExecutors } from './engine/nodes.js';
-import { GeminiProvider } from './llm/gemini.js';
+import { createLLMProvider } from './llm/factory.js';
 import { registerWorkflowRoutes } from './routes/workflows.js';
 import { registerWsRoutes } from './routes/ws.js';
 import { RunManager } from './services/runManager.js';
@@ -23,7 +23,7 @@ export async function buildApp() {
 
   await app.register(websocket);
 
-  const llmProvider = new GeminiProvider();
+  const llmProvider = createLLMProvider();
   const executors = createNodeExecutors(llmProvider);
   const runManager = new RunManager(executors);
 
