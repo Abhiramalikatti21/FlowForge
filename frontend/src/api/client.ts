@@ -25,6 +25,34 @@ export interface StarterTemplateDto {
   graph_json: WorkflowGraph;
 }
 
+export interface KnowledgeCollectionDto {
+  collection: string;
+  chunkCount: number;
+  updatedAt: string;
+}
+
+export interface MetricsSnapshotDto {
+  runs: {
+    total: number;
+    completed: number;
+    failed: number;
+    cancelled: number;
+    avgDurationMs: number;
+  };
+  nodes: {
+    executions: number;
+    retries: number;
+  };
+  security: {
+    ssrfBlocked: number;
+  };
+  tokens: {
+    prompt: number;
+    completion: number;
+    total: number;
+  };
+}
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly cycleNodeIds?: string[];
@@ -118,12 +146,47 @@ export const api = {
       method: 'DELETE',
     }),
 
-  runWorkflow: (id: string, graph_json?: WorkflowGraph) =>
+  runWorkflow: (
+    id: string,
+    options?: { graph_json?: WorkflowGraph; modelOverride?: string }
+  ) =>
     requestJson<{ runId: string }>(`/api/workflows/${id}/run`, {
       method: 'POST',
-      body: JSON.stringify(graph_json ? { graph_json } : {}),
+      body: JSON.stringify(options ?? {}),
     }),
 
   listWorkflowRuns: (id: string) =>
     requestJson<WorkflowRunRecord[]>(`/api/workflows/${id}/runs`),
+
+  cancelRun: (runId: string) =>
+    requestJson<{ runId: string; cancelled: boolean }>(
+      `/api/runs/${runId}/cancel`,
+      { method: 'POST' }
+    ),
+
+  updateRunModel: (runId: string, model: string) =>
+    requestJson<{ runId: string; model: string }>(`/api/runs/${runId}/model`, {
+      method: 'PATCH',
+      body: JSON.stringify({ model }),
+    }),
+
+  triggerWebhook: (workflowId: string, payload: unknown) =>
+    requestJson<{ runId: string; workflowId: string; status: string }>(
+      `/api/hooks/${workflowId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  listKnowledgeCollections: () =>
+    requestJson<KnowledgeCollectionDto[]>('/api/knowledge'),
+
+  deleteKnowledgeCollection: (collection: string) =>
+    requestJson<{ collection: string; deleted: number }>(
+      `/api/knowledge/${encodeURIComponent(collection)}`,
+      { method: 'DELETE' }
+    ),
+
+  getMetrics: () => requestJson<MetricsSnapshotDto>('/api/metrics'),
 };

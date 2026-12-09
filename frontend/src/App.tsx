@@ -19,7 +19,9 @@ import type {
 } from '@flowforge/shared';
 import { ApiError, WS_URL, api, type StarterTemplateDto } from './api/client';
 import type { FlowNode } from './components/CustomNode';
+import { KnowledgeMetricsModal } from './components/KnowledgeMetricsModal';
 import { LeftSidebar } from './components/LeftSidebar';
+import type { UpstreamNodeRef } from './components/NodeConfigForm';
 import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import type { LiveLogEntry } from './components/RunHistoryPanel';
@@ -29,11 +31,13 @@ import {
   type ToastVariant,
 } from './components/ToastContainer';
 import { TopBar } from './components/TopBar';
+import { WebhookModal } from './components/WebhookModal';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import {
   buildUniqueNodeId,
   createDefaultNodeData,
 } from './constants/nodes';
+import { computeTidyLayout } from './utils/layout';
 import {
   ExecutionContext,
   type NodeRuntimeState,
@@ -104,6 +108,9 @@ function mapRunLogsToNodeStates(
       output: log.output,
       error: log.error,
       durationMs: log.durationMs,
+      attempts: log.attempts,
+      cached: log.cached,
+      tokenUsage: log.tokenUsage,
     };
   }
   return mapped;
@@ -134,6 +141,10 @@ function FlowForgeWorkspace() {
   const [liveLogs, setLiveLogs] = useState<LiveLogEntry[]>([]);
   const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState<string>('');
+  const [showKnowledgeModal, setShowKnowledgeModal] = useState(false);
+  const [showWebhookModal, setShowWebhookModal] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [leftWidth, setLeftWidth] = useState<number>(() =>
     loadSavedWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, 200, 440)
@@ -480,6 +491,230 @@ function FlowForgeWorkspace() {
     setIsDirty(false);
   }, [closeActiveSocket, setEdges, setNodes]);
 
+  const subscribeToRunStream = useCallback(
+    (runId: string, targetId: string) => {
+      closeActiveSocket();
+      setSelectedRunId(null);
+      setActiveRunId(runId);
+      setIsRunning(true);
+
+      const initialStates: Record<string, NodeRuntimeState> = {};
+      for (const node of nodes) {
+        initialStates[node.id] = { status: 'idle' };
+      }
+      setNodeStates(initialStates);
+      setLiveLogs([]);
+
+      let completed = false;
+      let sawNodeError = false;
+      const ws = new WebSocket(`${WS_URL}/ws/runs/${runId}`);
+      wsRef.current = ws;
+
+      ws.onmessage = (messageEvent) => {
+        let event: WsExecutionEvent;
+        try {
+          event = JSON.parse(String(messageEvent.data)) as WsExecutionEvent;
+        } catch {
+          return;
+        }
+
+        const nowIso = new Date().toISOString();
+
+        switch (event.type) {
+          case 'node:start': {
+            setNodeStates((curr) => ({
+              ...curr,
+              [event.nodeId]: { status: 'running' },
+            }));
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `${event.nodeId}-start-${Date.now()}`,
+                nodeId: event.nodeId,
+                type: 'start',
+                message: 'Executing node...',
+                timestamp: event.timestamp || nowIso,
+              },
+            ]);
+            break;
+          }
+
+          case 'node:retry': {
+            setNodeStates((curr) => ({
+              ...curr,
+              [event.nodeId]: {
+                ...curr[event.nodeId],
+                status: 'running',
+                attempts: event.attempt,
+              },
+            }));
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `${event.nodeId}-retry-${event.attempt}-${Date.now()}`,
+                nodeId: event.nodeId,
+                type: 'retry',
+                message: `Retry ${event.attempt}/${event.maxAttempts} in ${event.delayMs}ms (${event.error})`,
+                timestamp: nowIso,
+              },
+            ]);
+            break;
+          }
+
+          case 'node:success': {
+            setNodeStates((curr) => ({
+              ...curr,
+              [event.nodeId]: {
+                status: 'success',
+                output: event.output,
+                durationMs: event.durationMs,
+                attempts: event.attempts,
+                cached: event.cached,
+                tokenUsage: event.tokenUsage,
+              },
+            }));
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `${event.nodeId}-success-${Date.now()}`,
+                nodeId: event.nodeId,
+                type: 'success',
+                message: `${event.cached ? '[Cached] ' : ''}${
+                  event.output
+                    ? event.output.slice(0, 120)
+                    : 'Completed with empty output.'
+                }`,
+                durationMs: event.durationMs,
+                timestamp: nowIso,
+              },
+            ]);
+            break;
+          }
+
+          case 'node:skipped': {
+            setNodeStates((curr) => ({
+              ...curr,
+              [event.nodeId]: { status: 'skipped' },
+            }));
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `${event.nodeId}-skipped-${Date.now()}`,
+                nodeId: event.nodeId,
+                type: 'skipped',
+                message: 'Skipped on inactive condition branch.',
+                timestamp: nowIso,
+              },
+            ]);
+            break;
+          }
+
+          case 'node:error': {
+            sawNodeError = true;
+            setNodeStates((curr) => ({
+              ...curr,
+              [event.nodeId]: {
+                status: 'error',
+                error: event.error,
+                durationMs: event.durationMs,
+                attempts: event.attempts,
+              },
+            }));
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `${event.nodeId}-error-${Date.now()}`,
+                nodeId: event.nodeId,
+                type: 'error',
+                message: event.error,
+                durationMs: event.durationMs,
+                timestamp: nowIso,
+              },
+            ]);
+
+            const isApiKeyMissing = /GEMINI_API_KEY/i.test(event.error);
+            addToast(
+              'error',
+              isApiKeyMissing
+                ? 'Missing GEMINI_API_KEY'
+                : `Node "${event.nodeId}" failed`,
+              event.error
+            );
+            break;
+          }
+
+          case 'run:model_changed': {
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `model-changed-${Date.now()}`,
+                nodeId: 'model',
+                type: 'model',
+                message: `Switched active run model to "${event.model}" for upcoming waves.`,
+                timestamp: event.timestamp || nowIso,
+              },
+            ]);
+            break;
+          }
+
+          case 'run:complete': {
+            completed = true;
+            setIsRunning(false);
+            setActiveRunId(null);
+            const tokenSuffix =
+              event.totalTokens && event.totalTokens > 0
+                ? ` (${event.totalTokens} tokens)`
+                : '';
+            setLiveLogs((curr) => [
+              ...curr,
+              {
+                id: `run-complete-${Date.now()}`,
+                nodeId: 'workflow',
+                type: 'complete',
+                message: `Run ${event.status} in ${event.totalDurationMs}ms${tokenSuffix}.`,
+                durationMs: event.totalDurationMs,
+                timestamp: nowIso,
+              },
+            ]);
+
+            if (event.status === 'completed') {
+              addToast(
+                'success',
+                'Workflow completed',
+                `Finished in ${event.totalDurationMs}ms${tokenSuffix}.`
+              );
+            } else if (!sawNodeError) {
+              addToast('error', 'Workflow run failed', 'Check execution logs.');
+            }
+
+            void refreshRunHistory(targetId);
+            closeActiveSocket();
+            break;
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        if (!completed) {
+          setIsRunning(false);
+          addToast(
+            'error',
+            'WebSocket connection error',
+            'Lost real-time stream to backend.'
+          );
+        }
+      };
+
+      ws.onclose = () => {
+        if (!completed) {
+          setIsRunning(false);
+          void refreshRunHistory(targetId);
+        }
+      };
+    },
+    [addToast, closeActiveSocket, nodes, refreshRunHistory]
+  );
+
   const handleRun = useCallback(async () => {
     if (nodes.length === 0) {
       addToast(
@@ -504,17 +739,11 @@ function FlowForgeWorkspace() {
       targetId = saved.id;
     }
 
-    const initialStates: Record<string, NodeRuntimeState> = {};
-    for (const node of nodes) {
-      initialStates[node.id] = { status: 'idle' };
-    }
-    setNodeStates(initialStates);
-    setLiveLogs([]);
-
-    let runId: string;
     try {
-      const res = await api.runWorkflow(targetId);
-      runId = res.runId;
+      const res = await api.runWorkflow(targetId, {
+        modelOverride: selectedModel || undefined,
+      });
+      subscribeToRunStream(res.runId, targetId);
     } catch (err) {
       setIsRunning(false);
       if (err instanceof ApiError && err.status === 400) {
@@ -543,177 +772,70 @@ function FlowForgeWorkspace() {
           err instanceof Error ? err.message : 'Network error.'
         );
       }
-      return;
     }
-
-    let completed = false;
-    let sawNodeError = false;
-    const ws = new WebSocket(`${WS_URL}/ws/runs/${runId}`);
-    wsRef.current = ws;
-
-    ws.onmessage = (messageEvent) => {
-      let event: WsExecutionEvent;
-      try {
-        event = JSON.parse(String(messageEvent.data)) as WsExecutionEvent;
-      } catch {
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-
-      switch (event.type) {
-        case 'node:start': {
-          setNodeStates((curr) => ({
-            ...curr,
-            [event.nodeId]: { status: 'running' },
-          }));
-          setLiveLogs((curr) => [
-            ...curr,
-            {
-              id: `${event.nodeId}-start-${Date.now()}`,
-              nodeId: event.nodeId,
-              type: 'start',
-              message: 'Executing node...',
-              timestamp: event.timestamp || nowIso,
-            },
-          ]);
-          break;
-        }
-
-        case 'node:success': {
-          setNodeStates((curr) => ({
-            ...curr,
-            [event.nodeId]: {
-              status: 'success',
-              output: event.output,
-              durationMs: event.durationMs,
-            },
-          }));
-          setLiveLogs((curr) => [
-            ...curr,
-            {
-              id: `${event.nodeId}-success-${Date.now()}`,
-              nodeId: event.nodeId,
-              type: 'success',
-              message: event.output
-                ? event.output.slice(0, 120)
-                : 'Completed with empty output.',
-              durationMs: event.durationMs,
-              timestamp: nowIso,
-            },
-          ]);
-          break;
-        }
-
-        case 'node:skipped': {
-          setNodeStates((curr) => ({
-            ...curr,
-            [event.nodeId]: { status: 'skipped' },
-          }));
-          setLiveLogs((curr) => [
-            ...curr,
-            {
-              id: `${event.nodeId}-skipped-${Date.now()}`,
-              nodeId: event.nodeId,
-              type: 'skipped',
-              message: 'Skipped on inactive condition branch.',
-              timestamp: nowIso,
-            },
-          ]);
-          break;
-        }
-
-        case 'node:error': {
-          sawNodeError = true;
-          setNodeStates((curr) => ({
-            ...curr,
-            [event.nodeId]: {
-              status: 'error',
-              error: event.error,
-              durationMs: event.durationMs,
-            },
-          }));
-          setLiveLogs((curr) => [
-            ...curr,
-            {
-              id: `${event.nodeId}-error-${Date.now()}`,
-              nodeId: event.nodeId,
-              type: 'error',
-              message: event.error,
-              durationMs: event.durationMs,
-              timestamp: nowIso,
-            },
-          ]);
-
-          const isApiKeyMissing = /GEMINI_API_KEY/i.test(event.error);
-          addToast(
-            'error',
-            isApiKeyMissing
-              ? 'Missing GEMINI_API_KEY'
-              : `Node "${event.nodeId}" failed`,
-            event.error
-          );
-          break;
-        }
-
-        case 'run:complete': {
-          completed = true;
-          setIsRunning(false);
-          setLiveLogs((curr) => [
-            ...curr,
-            {
-              id: `run-complete-${Date.now()}`,
-              nodeId: 'workflow',
-              type: 'complete',
-              message: `Run ${event.status} in ${event.totalDurationMs}ms.`,
-              durationMs: event.totalDurationMs,
-              timestamp: nowIso,
-            },
-          ]);
-
-          if (event.status === 'completed') {
-            addToast(
-              'success',
-              'Workflow completed',
-              `Finished in ${event.totalDurationMs}ms.`
-            );
-          } else if (!sawNodeError) {
-            addToast('error', 'Workflow run failed', 'Check execution logs.');
-          }
-
-          void refreshRunHistory(targetId);
-          closeActiveSocket();
-          break;
-        }
-      }
-    };
-
-    ws.onerror = () => {
-      if (!completed) {
-        setIsRunning(false);
-        addToast(
-          'error',
-          'WebSocket connection error',
-          'Lost real-time stream to backend.'
-        );
-      }
-    };
-
-    ws.onclose = () => {
-      if (!completed) {
-        setIsRunning(false);
-        void refreshRunHistory(targetId);
-      }
-    };
   }, [
     activeWorkflowId,
     addToast,
     closeActiveSocket,
     isDirty,
-    nodes,
-    refreshRunHistory,
+    nodes.length,
     saveWorkflow,
+    selectedModel,
+    subscribeToRunStream,
   ]);
+
+  const handleChangeModel = useCallback(
+    async (nextModel: string) => {
+      setSelectedModel(nextModel);
+      if (isRunning && activeRunId) {
+        try {
+          await api.updateRunModel(activeRunId, nextModel);
+          addToast(
+            'info',
+            'Mid-run model switched',
+            `Next wave will use "${nextModel || 'Default (Env)'}".`
+          );
+        } catch (err) {
+          addToast(
+            'error',
+            'Model switch failed',
+            err instanceof Error ? err.message : 'Could not update run model.'
+          );
+        }
+      }
+    },
+    [activeRunId, addToast, isRunning]
+  );
+
+  const handleCancelRun = useCallback(async () => {
+    if (!activeRunId) return;
+    try {
+      await api.cancelRun(activeRunId);
+      addToast('warning', 'Cancelling run...', 'Stopping active execution.');
+    } catch (err) {
+      addToast(
+        'error',
+        'Cancel failed',
+        err instanceof Error ? err.message : 'Unable to cancel run.'
+      );
+    }
+  }, [activeRunId, addToast]);
+
+  const handleOpenWebhookModal = useCallback(async () => {
+    if (nodes.length === 0) {
+      addToast(
+        'warning',
+        'Empty canvas',
+        'Add nodes to the workflow before setting up a webhook trigger.'
+      );
+      return;
+    }
+    if (!activeWorkflowId || isDirty) {
+      const saved = await saveWorkflow(true);
+      if (!saved) return;
+    }
+    setShowWebhookModal(true);
+  }, [activeWorkflowId, addToast, isDirty, nodes.length, saveWorkflow]);
 
   const handleSelectHistoricalRun = useCallback((run: WorkflowRunRecord) => {
     setSelectedRunId(run.id);
@@ -724,6 +846,11 @@ function FlowForgeWorkspace() {
     setSelectedRunId(null);
     setNodeStates({});
   }, []);
+
+  const handleTidyLayout = useCallback(() => {
+    setNodes((current) => computeTidyLayout(current, edges));
+    setIsDirty(true);
+  }, [edges, setNodes]);
 
   const handleExportJson = useCallback(() => {
     const payload = {
@@ -892,6 +1019,40 @@ function FlowForgeWorkspace() {
     [nodes, selectedNodeId]
   );
 
+  const upstreamNodes = useMemo<UpstreamNodeRef[]>(() => {
+    if (!selectedNodeId) return [];
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const directParents = new Set(
+      edges.filter((e) => e.target === selectedNodeId).map((e) => e.source)
+    );
+    const visited = new Set<string>([selectedNodeId]);
+    const queue = Array.from(directParents);
+    const ordered: UpstreamNodeRef[] = [];
+
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      if (visited.has(currentId)) continue;
+      visited.add(currentId);
+
+      const node = nodeById.get(currentId);
+      if (node) {
+        ordered.push({
+          id: node.id,
+          label: node.data.label || node.id,
+          isDirectParent: directParents.has(node.id),
+        });
+      }
+
+      for (const edge of edges) {
+        if (edge.target === currentId && !visited.has(edge.source)) {
+          queue.push(edge.source);
+        }
+      }
+    }
+
+    return ordered;
+  }, [edges, nodes, selectedNodeId]);
+
   const executionContextValue = useMemo(() => ({ nodeStates }), [nodeStates]);
 
   return (
@@ -899,10 +1060,13 @@ function FlowForgeWorkspace() {
       <div className="flex h-screen flex-col overflow-hidden bg-canvas text-slate-100">
         <TopBar
           workflowName={workflowName}
+          activeWorkflowId={activeWorkflowId}
           onChangeName={(name) => {
             setWorkflowName(name);
             setIsDirty(true);
           }}
+          selectedModel={selectedModel}
+          onChangeModel={(model) => void handleChangeModel(model)}
           isDirty={isDirty}
           isSaving={isSaving}
           isRunning={isRunning}
@@ -910,7 +1074,10 @@ function FlowForgeWorkspace() {
           onToggleHistory={() => setShowHistory((prev) => !prev)}
           onSave={() => void saveWorkflow(false)}
           onRun={() => void handleRun()}
+          onCancelRun={() => void handleCancelRun()}
           onNewWorkflow={handleNewWorkflow}
+          onOpenWebhookModal={() => void handleOpenWebhookModal()}
+          onOpenKnowledgeModal={() => setShowKnowledgeModal(true)}
           onExportJson={handleExportJson}
           onImportJsonFile={(file) => void handleImportJsonFile(file)}
           healthStatus={healthStatus}
@@ -948,6 +1115,7 @@ function FlowForgeWorkspace() {
               if (id) setShowHistory(false);
             }}
             onDropNewNode={addNodeAtPosition}
+            onTidyLayout={handleTidyLayout}
           />
 
           <ResizeHandle
@@ -962,6 +1130,7 @@ function FlowForgeWorkspace() {
           <RightSidebar
             width={rightWidth}
             selectedNode={selectedNode}
+            upstreamNodes={upstreamNodes}
             showHistory={showHistory}
             onUpdateNodeData={handleUpdateNodeData}
             onDeleteNode={handleDeleteNode}
@@ -973,6 +1142,21 @@ function FlowForgeWorkspace() {
             onClearSelectedRun={handleClearSelectedRun}
           />
         </div>
+
+        <KnowledgeMetricsModal
+          isOpen={showKnowledgeModal}
+          onClose={() => setShowKnowledgeModal(false)}
+          onNotify={addToast}
+        />
+
+        <WebhookModal
+          isOpen={showWebhookModal}
+          workflowId={activeWorkflowId}
+          workflowName={workflowName}
+          onClose={() => setShowWebhookModal(false)}
+          onTriggered={(runId, wfId) => subscribeToRunStream(runId, wfId)}
+          onNotify={addToast}
+        />
 
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>

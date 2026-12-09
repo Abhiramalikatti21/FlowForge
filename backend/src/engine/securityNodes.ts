@@ -7,6 +7,13 @@ import type {
   SslCheckNodeData,
   WebhookNotifyNodeData,
 } from '@flowforge/shared';
+import { env } from '../config/env.js';
+import { buildCacheKey, cacheGetOrCompute } from '../redis/cache.js';
+import {
+  assertSafeHost,
+  safeFetch,
+  type DnsLookupFn,
+} from '../security/ssrf.js';
 import type { NodeExecutorMap } from './executor.js';
 
 export interface SslInspectResult {
@@ -42,6 +49,7 @@ export interface SecurityExecutorDeps {
     timeoutMs: number
   ) => Promise<SslInspectResult>;
   dnsResolver?: DnsResolverLike;
+  dnsLookup?: DnsLookupFn;
 }
 
 const SECURITY_HEADER_CHECKS = [
@@ -228,6 +236,8 @@ export function createSecurityNodeExecutors(
         throw new Error('SSL Check node requires a hostname or domain.');
       }
 
+      await assertSafeHost(host, { dnsLookup: deps.dnsLookup });
+
       const port =
         typeof data.port === 'number' && data.port > 0 && data.port <= 65535
           ? data.port
@@ -237,11 +247,16 @@ export function createSecurityNodeExecutors(
           ? data.timeoutMs
           : 8_000;
 
-      const result = await inspectSsl(host, port, timeoutMs);
-      return { output: JSON.stringify(result, null, 2) };
+      const cacheKey = buildCacheKey('ssl', [host, port]);
+      const { value: result, cached } = await cacheGetOrCompute(
+        cacheKey,
+        env.cacheTtlSeconds,
+        () => inspectSsl(host, port, timeoutMs)
+      );
+      return { output: JSON.stringify({ ...result, cached }, null, 2) };
     },
 
-    security_headers: async ({ resolvedData, directInput }) => {
+    security_headers: async ({ resolvedData, directInput, signal }) => {
       const data = resolvedData as SecurityHeadersNodeData;
       const rawUrl = (data.url || directInput).trim();
       if (!rawUrl) {
@@ -251,55 +266,56 @@ export function createSecurityNodeExecutors(
       const normalized = /^[a-z]+:\/\//i.test(rawUrl)
         ? rawUrl
         : `https://${rawUrl}`;
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(normalized);
-      } catch {
-        throw new Error(`Invalid URL in Security Headers node: "${rawUrl}"`);
-      }
-
-      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-        throw new Error(
-          `Unsupported protocol "${parsedUrl.protocol}". Use http:// or https://.`
-        );
-      }
 
       const timeoutMs =
         typeof data.timeoutMs === 'number' && data.timeoutMs > 0
           ? data.timeoutMs
           : 10_000;
+      const combinedSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs);
 
-      const response = await fetch(parsedUrl.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        headers: { 'User-Agent': 'FlowForge-SecurityAudit/0.1' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const cacheKey = buildCacheKey('sec_headers', [normalized]);
+      const { value: report, cached } = await cacheGetOrCompute(
+        cacheKey,
+        env.cacheTtlSeconds,
+        async () => {
+          const response = await safeFetch(
+            normalized,
+            {
+              method: 'GET',
+              headers: { 'User-Agent': 'FlowForge-SecurityAudit/0.1' },
+              signal: combinedSignal,
+            },
+            { dnsLookup: deps.dnsLookup }
+          );
 
-      const present: Record<string, string> = {};
-      const missing: string[] = [];
+          const present: Record<string, string> = {};
+          const missing: string[] = [];
 
-      for (const headerName of SECURITY_HEADER_CHECKS) {
-        const val = response.headers.get(headerName);
-        if (val) {
-          present[headerName] = val;
-        } else {
-          missing.push(headerName);
+          for (const headerName of SECURITY_HEADER_CHECKS) {
+            const val = response.headers.get(headerName);
+            if (val) {
+              present[headerName] = val;
+            } else {
+              missing.push(headerName);
+            }
+          }
+
+          const score = Object.keys(present).length;
+          const total = SECURITY_HEADER_CHECKS.length;
+          return {
+            url: response.url || normalized,
+            statusCode: response.status,
+            grade: computeSecurityGrade(score, total),
+            score: `${score}/${total}`,
+            present,
+            missing,
+          };
         }
-      }
+      );
 
-      const score = Object.keys(present).length;
-      const total = SECURITY_HEADER_CHECKS.length;
-      const report = {
-        url: response.url || parsedUrl.toString(),
-        statusCode: response.status,
-        grade: computeSecurityGrade(score, total),
-        score: `${score}/${total}`,
-        present,
-        missing,
-      };
-
-      return { output: JSON.stringify(report, null, 2) };
+      return { output: JSON.stringify({ ...report, cached }, null, 2) };
     },
 
     dns_lookup: async ({ resolvedData, directInput }) => {
@@ -310,63 +326,70 @@ export function createSecurityNodeExecutors(
       }
 
       const checkEmailAuth = data.checkEmailAuth ?? true;
-      const [aRes, aaaaRes, mxRes, nsRes, txtRes, dmarcRes] =
-        await Promise.allSettled([
-          resolver.resolve4(domain),
-          resolver.resolve6(domain),
-          resolver.resolveMx(domain),
-          resolver.resolveNs(domain),
-          resolver.resolveTxt(domain),
-          checkEmailAuth
-            ? resolver.resolveTxt(`_dmarc.${domain}`)
-            : Promise.resolve([] as string[][]),
-        ]);
+      const cacheKey = buildCacheKey('dns', [domain, checkEmailAuth]);
+      const { value: result, cached } = await cacheGetOrCompute(
+        cacheKey,
+        env.cacheTtlSeconds,
+        async () => {
+          const [aRes, aaaaRes, mxRes, nsRes, txtRes, dmarcRes] =
+            await Promise.allSettled([
+              resolver.resolve4(domain),
+              resolver.resolve6(domain),
+              resolver.resolveMx(domain),
+              resolver.resolveNs(domain),
+              resolver.resolveTxt(domain),
+              checkEmailAuth
+                ? resolver.resolveTxt(`_dmarc.${domain}`)
+                : Promise.resolve([] as string[][]),
+            ]);
 
-      const anySuccess = [aRes, aaaaRes, mxRes, nsRes, txtRes].some(
-        (res) => res.status === 'fulfilled'
+          const anySuccess = [aRes, aaaaRes, mxRes, nsRes, txtRes].some(
+            (res) => res.status === 'fulfilled'
+          );
+          if (!anySuccess) {
+            const firstReason =
+              aRes.status === 'rejected'
+                ? aRes.reason instanceof Error
+                  ? aRes.reason.message
+                  : String(aRes.reason)
+                : 'DNS resolution failed';
+            throw new Error(`DNS lookup failed for "${domain}": ${firstReason}`);
+          }
+
+          const txtRecords =
+            txtRes.status === 'fulfilled'
+              ? txtRes.value.map((chunks) => chunks.join(''))
+              : [];
+          const spfRecords = txtRecords.filter((rec) =>
+            rec.toLowerCase().includes('v=spf1')
+          );
+          const dmarcRecords =
+            dmarcRes.status === 'fulfilled'
+              ? dmarcRes.value.map((chunks) => chunks.join(''))
+              : [];
+
+          return {
+            domain,
+            a: aRes.status === 'fulfilled' ? aRes.value : [],
+            aaaa: aaaaRes.status === 'fulfilled' ? aaaaRes.value : [],
+            mx: mxRes.status === 'fulfilled' ? mxRes.value : [],
+            ns: nsRes.status === 'fulfilled' ? nsRes.value : [],
+            txtCount: txtRecords.length,
+            ...(checkEmailAuth
+              ? {
+                  emailAuth: {
+                    spfFound: spfRecords.length > 0,
+                    spfRecords,
+                    dmarcFound: dmarcRecords.length > 0,
+                    dmarcRecords,
+                  },
+                }
+              : {}),
+          };
+        }
       );
-      if (!anySuccess) {
-        const firstReason =
-          aRes.status === 'rejected'
-            ? aRes.reason instanceof Error
-              ? aRes.reason.message
-              : String(aRes.reason)
-            : 'DNS resolution failed';
-        throw new Error(`DNS lookup failed for "${domain}": ${firstReason}`);
-      }
 
-      const txtRecords =
-        txtRes.status === 'fulfilled'
-          ? txtRes.value.map((chunks) => chunks.join(''))
-          : [];
-      const spfRecords = txtRecords.filter((rec) =>
-        rec.toLowerCase().includes('v=spf1')
-      );
-      const dmarcRecords =
-        dmarcRes.status === 'fulfilled'
-          ? dmarcRes.value.map((chunks) => chunks.join(''))
-          : [];
-
-      const result = {
-        domain,
-        a: aRes.status === 'fulfilled' ? aRes.value : [],
-        aaaa: aaaaRes.status === 'fulfilled' ? aaaaRes.value : [],
-        mx: mxRes.status === 'fulfilled' ? mxRes.value : [],
-        ns: nsRes.status === 'fulfilled' ? nsRes.value : [],
-        txtCount: txtRecords.length,
-        ...(checkEmailAuth
-          ? {
-              emailAuth: {
-                spfFound: spfRecords.length > 0,
-                spfRecords,
-                dmarcFound: dmarcRecords.length > 0,
-                dmarcRecords,
-              },
-            }
-          : {}),
-      };
-
-      return { output: JSON.stringify(result, null, 2) };
+      return { output: JSON.stringify({ ...result, cached }, null, 2) };
     },
 
     secret_scan: ({ resolvedData, directInput }) => {
@@ -429,24 +452,11 @@ export function createSecurityNodeExecutors(
       };
     },
 
-    webhook_notify: async ({ resolvedData, directInput }) => {
+    webhook_notify: async ({ resolvedData, directInput, signal }) => {
       const data = resolvedData as WebhookNotifyNodeData;
       const webhookUrl = (data.webhookUrl ?? '').trim();
       if (!webhookUrl) {
         throw new Error('Webhook Notifier node requires a webhook URL.');
-      }
-
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(webhookUrl);
-      } catch {
-        throw new Error(`Invalid webhook URL: "${webhookUrl}"`);
-      }
-
-      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-        throw new Error(
-          `Unsupported protocol "${parsedUrl.protocol}" in Webhook Notifier.`
-        );
       }
 
       const message = (data.messageTemplate ?? '').trim() || directInput;
@@ -466,12 +476,21 @@ export function createSecurityNodeExecutors(
                 message,
               };
 
-      const response = await fetch(parsedUrl.toString(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10_000),
-      });
+      const timeoutSignal = AbortSignal.timeout(10_000);
+      const combinedSignal = signal
+        ? AbortSignal.any([signal, timeoutSignal])
+        : timeoutSignal;
+
+      const response = await safeFetch(
+        webhookUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: combinedSignal,
+        },
+        { dnsLookup: deps.dnsLookup }
+      );
 
       const responseText = await response.text();
       if (!response.ok) {
@@ -486,7 +505,7 @@ export function createSecurityNodeExecutors(
             delivered: true,
             statusCode: response.status,
             format,
-            webhookHost: parsedUrl.hostname,
+            webhookHost: new URL(webhookUrl).hostname,
           },
           null,
           2

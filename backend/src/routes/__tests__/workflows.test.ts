@@ -125,4 +125,104 @@ describe('Workflow REST Routes & RunManager Replay', () => {
 
     await app.close();
   });
+
+  it('triggers workflow via POST /api/hooks/:workflowId with 202 Accepted and injects payload into input node', async () => {
+    const app = Fastify();
+    const runManager = new RunManager({});
+    const startSpy = vi.spyOn(runManager, 'startRun');
+    registerWorkflowRoutes(app, runManager);
+
+    const graph: WorkflowGraph = {
+      nodes: [
+        { id: 'in_1', type: 'input', position: { x: 0, y: 0 }, data: { label: 'In', value: 'default' } },
+        { id: 'out_1', type: 'output', position: { x: 200, y: 0 }, data: { label: 'Out' } },
+      ],
+      edges: [{ id: 'e1', source: 'in_1', target: 'out_1' }],
+    };
+
+    vi.mocked(workflowsRepo.getWorkflowById).mockResolvedValue(
+      makeWorkflow(graph)
+    );
+    vi.mocked(workflowsRepo.createWorkflowRun).mockResolvedValue({
+      id: RUN_UUID,
+      workflow_id: VALID_UUID,
+      status: 'running',
+      node_logs: [],
+      started_at: '2026-12-09T00:00:00.000Z',
+      completed_at: null,
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/hooks/${VALID_UUID}`,
+      payload: { event: 'deploy', repo: 'flowforge' },
+    });
+
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toEqual({
+      runId: RUN_UUID,
+      workflowId: VALID_UUID,
+      status: 'running',
+    });
+
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    const passedGraph = startSpy.mock.calls[0][1];
+    expect((passedGraph.nodes[0].data as { value: string }).value).toBe(
+      JSON.stringify({ event: 'deploy', repo: 'flowforge' })
+    );
+
+    await app.close();
+  });
+
+  it('accepts modelOverride on /run and live model updates on PATCH /api/runs/:runId/model', async () => {
+    const app = Fastify();
+    const runManager = new RunManager({});
+    const startSpy = vi.spyOn(runManager, 'startRun');
+    const modelSpy = vi.spyOn(runManager, 'setRunModelOverride');
+    registerWorkflowRoutes(app, runManager);
+
+    const graph: WorkflowGraph = {
+      nodes: [
+        { id: 'in_1', type: 'input', position: { x: 0, y: 0 }, data: { label: 'In', value: 'hi' } },
+      ],
+      edges: [],
+    };
+    vi.mocked(workflowsRepo.getWorkflowById).mockResolvedValue(
+      makeWorkflow(graph)
+    );
+    vi.mocked(workflowsRepo.createWorkflowRun).mockResolvedValue({
+      id: RUN_UUID,
+      workflow_id: VALID_UUID,
+      status: 'running',
+      node_logs: [],
+      started_at: '2026-12-09T00:00:00.000Z',
+      completed_at: null,
+    });
+
+    const runRes = await app.inject({
+      method: 'POST',
+      url: `/api/workflows/${VALID_UUID}/run`,
+      payload: { modelOverride: 'gemini-4-hydrogen' },
+    });
+    expect(runRes.statusCode).toBe(200);
+    expect(startSpy).toHaveBeenCalledWith(
+      RUN_UUID,
+      graph,
+      'gemini-4-hydrogen'
+    );
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/runs/${RUN_UUID}/model`,
+      payload: { model: 'gemini-4-carbon' },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json()).toEqual({
+      runId: RUN_UUID,
+      model: 'gemini-4-carbon',
+    });
+    expect(modelSpy).toHaveBeenCalledWith(RUN_UUID, 'gemini-4-carbon');
+
+    await app.close();
+  });
 });

@@ -4,6 +4,7 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
+  Panel,
   ReactFlow,
   useReactFlow,
   type Edge,
@@ -13,6 +14,7 @@ import {
   type OnNodesChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { Wand2 } from 'lucide-react';
 import type { NodeType } from '@flowforge/shared';
 import { CustomNode, type FlowNode } from './CustomNode';
 
@@ -40,6 +42,7 @@ interface WorkflowCanvasProps {
   onConnect: OnConnect;
   onSelectNode: (nodeId: string | null) => void;
   onDropNewNode: (type: NodeType, position: { x: number; y: number }) => void;
+  onTidyLayout: () => void;
 }
 
 export function WorkflowCanvas({
@@ -50,8 +53,9 @@ export function WorkflowCanvas({
   onConnect,
   onSelectNode,
   onDropNewNode,
+  onTidyLayout,
 }: WorkflowCanvasProps) {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
 
   const handleDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -74,6 +78,13 @@ export function WorkflowCanvas({
     },
     [screenToFlowPosition, onDropNewNode]
   );
+
+  const handleTidyClick = () => {
+    onTidyLayout();
+    requestAnimationFrame(() => {
+      void fitView({ padding: 0.25, duration: 300 });
+    });
+  };
 
   return (
     <div
@@ -111,6 +122,20 @@ export function WorkflowCanvas({
           maskColor="rgba(11, 15, 23, 0.75)"
           className="!border !border-border !bg-panel"
         />
+
+        {nodes.length > 0 && (
+          <Panel position="top-left">
+            <button
+              type="button"
+              onClick={handleTidyClick}
+              title="Arrange nodes into clean topological columns"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-panel/90 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur transition hover:border-indigo-500/60 hover:bg-surface hover:text-white"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Tidy Layout</span>
+            </button>
+          </Panel>
+        )}
       </ReactFlow>
 
       {nodes.length === 0 && (

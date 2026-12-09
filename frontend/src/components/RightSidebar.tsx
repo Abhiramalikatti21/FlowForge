@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Code2, Copy, Eye, Trash2 } from 'lucide-react';
+import { Check, Code2, Copy, Eye, Maximize2, Trash2 } from 'lucide-react';
 import type {
   NodeType,
   OutputNodeData,
@@ -10,14 +10,16 @@ import { NODE_META_MAP } from '../constants/nodes';
 import { useNodeRuntimeState } from '../context/ExecutionContext';
 import type { FlowNode } from './CustomNode';
 import { MarkdownViewer } from './MarkdownViewer';
-import { NodeConfigForm } from './NodeConfigForm';
+import { NodeConfigForm, type UpstreamNodeRef } from './NodeConfigForm';
 import { NodeIcon } from './NodeIcon';
+import { OutputModal } from './OutputModal';
 import { ResizeHandle } from './ResizeHandle';
 import { RunHistoryPanel, type LiveLogEntry } from './RunHistoryPanel';
 
 interface RightSidebarProps {
   width: number;
   selectedNode: FlowNode | null;
+  upstreamNodes: UpstreamNodeRef[];
   showHistory: boolean;
   onUpdateNodeData: (nodeId: string, nextData: WorkflowNodeData) => void;
   onDeleteNode: (nodeId: string) => void;
@@ -48,6 +50,7 @@ function loadSavedInspectorPercent(): number {
 export function RightSidebar({
   width,
   selectedNode,
+  upstreamNodes,
   showHistory,
   onUpdateNodeData,
   onDeleteNode,
@@ -60,6 +63,7 @@ export function RightSidebar({
 }: RightSidebarProps) {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview');
+  const [expandedOutput, setExpandedOutput] = useState(false);
   const [configPercent, setConfigPercent] = useState<number>(
     loadSavedInspectorPercent
   );
@@ -189,6 +193,7 @@ export function RightSidebar({
             nodeId={selectedNode.id}
             nodeType={nodeType}
             data={selectedNode.data}
+            upstreamNodes={upstreamNodes}
             onChange={(nextData) => onUpdateNodeData(selectedNode.id, nextData)}
           />
         </div>
@@ -212,6 +217,24 @@ export function RightSidebar({
               {runtime.durationMs !== undefined && (
                 <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                   {runtime.durationMs}ms
+                </span>
+              )}
+              {runtime.cached && (
+                <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                  Cached
+                </span>
+              )}
+              {runtime.tokenUsage && (
+                <span
+                  title={`Prompt: ${runtime.tokenUsage.promptTokens} | Completion: ${runtime.tokenUsage.completionTokens}`}
+                  className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300"
+                >
+                  {runtime.tokenUsage.totalTokens} tok
+                </span>
+              )}
+              {runtime.attempts && runtime.attempts > 1 && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                  {runtime.attempts} attempts
                 </span>
               )}
             </div>
@@ -262,6 +285,16 @@ export function RightSidebar({
                     </>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setExpandedOutput(true)}
+                  title="Expand output reader"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition hover:bg-surface hover:text-white"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>Expand</span>
+                </button>
               </div>
             )}
           </div>
@@ -289,6 +322,19 @@ export function RightSidebar({
           )}
         </div>
       </div>
+
+      <OutputModal
+        isOpen={expandedOutput && runtime.output !== undefined}
+        title={selectedNode.data.label || meta.title}
+        nodeId={selectedNode.id}
+        output={runtime.output ?? ''}
+        initialViewMode={viewMode}
+        durationMs={runtime.durationMs}
+        cached={runtime.cached}
+        attempts={runtime.attempts}
+        tokenUsage={runtime.tokenUsage}
+        onClose={() => setExpandedOutput(false)}
+      />
     </aside>
   );
 }

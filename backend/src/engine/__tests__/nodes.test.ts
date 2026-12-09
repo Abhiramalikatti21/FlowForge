@@ -27,7 +27,9 @@ describe('Node Executors & LLM Adapter', () => {
       embed: vi.fn().mockResolvedValue([]),
     };
 
-    const executors = createNodeExecutors(mockLlm);
+    const executors = createNodeExecutors(mockLlm, {
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    });
     const graph: WorkflowGraph = {
       nodes: [
         {
@@ -85,5 +87,68 @@ describe('Node Executors & LLM Adapter', () => {
     await expect(
       provider.generate({ prompt: 'Hello' })
     ).rejects.toThrow(/GEMINI_API_KEY/);
+  });
+
+  it('rejects private, metadata, and internal Docker URLs in http_fetch and webhook_notify (SSRF)', async () => {
+    const mockLlm: LLMProvider = {
+      name: 'mock',
+      generate: vi.fn().mockResolvedValue('ok'),
+      embed: vi.fn().mockResolvedValue([]),
+    };
+    const executors = createNodeExecutors(mockLlm);
+
+    const blockedUrls = [
+      'http://localhost:3001/health',
+      'http://127.0.0.1:5432',
+      'http://[::1]:3001',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.5/internal',
+      'http://172.16.0.10/admin',
+      'http://192.168.1.1/router',
+      'http://postgres:5432',
+      'http://backend:3001/api/workflows',
+    ];
+
+    for (const url of blockedUrls) {
+      const fetchRes = await executeWorkflowGraph({
+        runId: `ssrf-fetch-${url}`,
+        graph: {
+          nodes: [
+            {
+              id: 'fetch',
+              type: 'http_fetch',
+              position: { x: 0, y: 0 },
+              data: { label: 'Fetch', url, method: 'GET' },
+            },
+          ],
+          edges: [],
+        },
+        executors,
+      });
+      expect(fetchRes.status).toBe('failed');
+      expect(fetchRes.nodeLogs[0]?.error).toMatch(/SSRF protection blocked/i);
+
+      const hookRes = await executeWorkflowGraph({
+        runId: `ssrf-hook-${url}`,
+        graph: {
+          nodes: [
+            {
+              id: 'hook',
+              type: 'webhook_notify',
+              position: { x: 0, y: 0 },
+              data: {
+                label: 'Webhook',
+                webhookUrl: url,
+                messageTemplate: 'alert',
+              },
+            },
+          ],
+          edges: [],
+        },
+        executors,
+      });
+      expect(hookRes.status).toBe('failed');
+      expect(hookRes.nodeLogs[0]?.error).toMatch(/SSRF protection blocked/i);
+    }
   });
 });

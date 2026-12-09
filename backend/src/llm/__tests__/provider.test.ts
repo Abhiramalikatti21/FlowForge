@@ -55,4 +55,37 @@ describe('LLM Provider Adapter & Factory', () => {
       { role: 'user', content: 'Extract ok' },
     ]);
   });
+
+  it('automatically falls back to the next Gemini model on 429/503/404 errors', async () => {
+    const generateContentMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('429 RESOURCE_EXHAUSTED'))
+      .mockRejectedValueOnce(new Error('404 NOT_FOUND'))
+      .mockResolvedValueOnce({
+        text: 'Fallback succeeded!',
+        usageMetadata: {
+          promptTokenCount: 10,
+          candidatesTokenCount: 5,
+          totalTokenCount: 15,
+        },
+      });
+
+    const provider = new GeminiProvider(
+      'test-key',
+      'gemini-4-hydrogen',
+      'gemini-embedding-001',
+      ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+      {
+        models: {
+          generateContent: generateContentMock,
+        },
+      } as unknown as ConstructorParameters<typeof GeminiProvider>[4]
+    );
+
+    const result = await provider.generateWithUsage({ prompt: 'Hello' });
+    expect(result.text).toBe('Fallback succeeded!');
+    expect(result.usage?.model).toBe('gemini-3.5-flash-lite');
+    expect(result.usage?.totalTokens).toBe(15);
+    expect(generateContentMock).toHaveBeenCalledTimes(3);
+  });
 });

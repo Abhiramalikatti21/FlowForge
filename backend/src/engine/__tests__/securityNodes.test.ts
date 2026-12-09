@@ -7,6 +7,8 @@ import {
   type DnsResolverLike,
 } from '../securityNodes.js';
 
+const publicDnsLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+
 describe('Security & DevOps Nodes', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -21,6 +23,7 @@ describe('Security & DevOps Nodes', () => {
 
   it('runs ssl_check and outputs structured certificate metadata', async () => {
     const executors = createSecurityNodeExecutors({
+      dnsLookup: publicDnsLookup,
       inspectSsl: async (host, port) => ({
         host,
         port,
@@ -81,7 +84,7 @@ describe('Security & DevOps Nodes', () => {
       })
     );
 
-    const executors = createSecurityNodeExecutors();
+    const executors = createSecurityNodeExecutors({ dnsLookup: publicDnsLookup });
     const graph: WorkflowGraph = {
       nodes: [
         {
@@ -146,7 +149,7 @@ describe('Security & DevOps Nodes', () => {
   });
 
   it('detects and masks leaked credentials in secret_scan', async () => {
-    const executors = createSecurityNodeExecutors();
+    const executors = createSecurityNodeExecutors({ dnsLookup: publicDnsLookup });
     const leaked = [
       'const aws = "AKIAIOSFODNN7EXAMPLE";',
       'const gh = "ghp_1234567890abcdefghij1234567890abcd";',
@@ -190,7 +193,7 @@ describe('Security & DevOps Nodes', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response('ok', { status: 200 }));
 
-    const executors = createSecurityNodeExecutors();
+    const executors = createSecurityNodeExecutors({ dnsLookup: publicDnsLookup });
     const graph: WorkflowGraph = {
       nodes: [
         {

@@ -1,3 +1,13 @@
+export const GEMINI_MODEL_PRESETS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+] as const;
+
+export type GeminiModelPreset = (typeof GEMINI_MODEL_PRESETS)[number];
+
 export type NodeType =
   | 'input'
   | 'http_fetch'
@@ -29,6 +39,16 @@ export type ConditionOperator =
 
 export interface BaseNodeData extends Record<string, unknown> {
   label: string;
+  retryCount?: number;
+  retryDelayMs?: number;
+  skipCache?: boolean;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  model?: string;
 }
 
 export interface InputNodeData extends BaseNodeData {
@@ -48,6 +68,7 @@ export interface LlmGenerateNodeData extends BaseNodeData {
   systemInstruction?: string;
   temperature?: number;
   model?: string;
+  fallbackModel?: string;
 }
 
 export interface ExtractorNodeData extends BaseNodeData {
@@ -55,6 +76,7 @@ export interface ExtractorNodeData extends BaseNodeData {
   fields: string;
   instructions?: string;
   model?: string;
+  fallbackModel?: string;
 }
 
 export interface ConditionNodeData extends BaseNodeData {
@@ -164,6 +186,9 @@ export interface NodeRunLog {
   output?: string;
   error?: string;
   durationMs?: number;
+  attempts?: number;
+  cached?: boolean;
+  tokenUsage?: TokenUsage;
   timestamp: string;
 }
 
@@ -184,11 +209,23 @@ export type WsExecutionEvent =
       timestamp: string;
     }
   | {
+      type: 'node:retry';
+      runId: string;
+      nodeId: string;
+      attempt: number;
+      maxAttempts: number;
+      delayMs: number;
+      error: string;
+    }
+  | {
       type: 'node:success';
       runId: string;
       nodeId: string;
       output: string;
       durationMs: number;
+      attempts?: number;
+      cached?: boolean;
+      tokenUsage?: TokenUsage;
     }
   | {
       type: 'node:skipped';
@@ -201,11 +238,19 @@ export type WsExecutionEvent =
       nodeId: string;
       error: string;
       durationMs: number;
+      attempts?: number;
+    }
+  | {
+      type: 'run:model_changed';
+      runId: string;
+      model: string;
+      timestamp: string;
     }
   | {
       type: 'run:complete';
       runId: string;
       status: Exclude<WorkflowRunStatus, 'running'>;
       totalDurationMs: number;
+      totalTokens?: number;
       outputs: Record<string, string>;
     };

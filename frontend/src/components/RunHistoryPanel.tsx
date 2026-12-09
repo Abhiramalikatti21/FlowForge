@@ -5,6 +5,7 @@ import {
   Clock,
   History,
   Loader2,
+  RefreshCw,
   SkipForward,
   XCircle,
 } from 'lucide-react';
@@ -14,7 +15,14 @@ import { ResizeHandle } from './ResizeHandle';
 export interface LiveLogEntry {
   id: string;
   nodeId: string;
-  type: 'start' | 'success' | 'skipped' | 'error' | 'complete';
+  type:
+    | 'start'
+    | 'retry'
+    | 'success'
+    | 'skipped'
+    | 'error'
+    | 'complete'
+    | 'model';
   message: string;
   durationMs?: number;
   timestamp: string;
@@ -160,6 +168,9 @@ export function RunHistoryPanel({
                   {log.type === 'start' && (
                     <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
                   )}
+                  {log.type === 'retry' && (
+                    <RefreshCw className="h-3 w-3 text-amber-400" />
+                  )}
                   {log.type === 'success' && (
                     <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                   )}
@@ -171,6 +182,9 @@ export function RunHistoryPanel({
                   )}
                   {log.type === 'complete' && (
                     <Activity className="h-3 w-3 text-indigo-400" />
+                  )}
+                  {log.type === 'model' && (
+                    <RefreshCw className="h-3 w-3 text-cyan-400" />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
@@ -229,6 +243,10 @@ export function RunHistoryPanel({
           ) : (
             runs.map((run) => {
               const durationMs = getRunDurationMs(run);
+              const totalTokens = run.node_logs.reduce(
+                (sum, log) => sum + (log.tokenUsage?.totalTokens ?? 0),
+                0
+              );
               const isSelected = run.id === selectedRunId;
 
               return (
@@ -247,10 +265,17 @@ export function RunHistoryPanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <RunStatusBadge status={run.status} />
-                      <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-                        <Clock className="h-3 w-3" />
-                        {durationMs !== null ? `${durationMs}ms` : '—'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {totalTokens > 0 && (
+                          <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] text-indigo-300">
+                            {totalTokens} tok
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                          <Clock className="h-3 w-3" />
+                          {durationMs !== null ? `${durationMs}ms` : '—'}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
@@ -270,20 +295,38 @@ export function RunHistoryPanel({
                             <span className="font-mono font-semibold text-slate-200">
                               {log.nodeId}
                             </span>
-                            <span
-                              className={
-                                log.status === 'success'
-                                  ? 'text-emerald-400'
-                                  : log.status === 'error'
-                                    ? 'text-rose-400'
-                                    : 'text-slate-400'
-                              }
-                            >
-                              {log.status}
-                              {log.durationMs !== undefined
-                                ? ` (${log.durationMs}ms)`
-                                : ''}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {log.cached && (
+                                <span className="rounded bg-cyan-500/15 px-1 py-0.5 font-mono text-[9px] text-cyan-300">
+                                  Cached
+                                </span>
+                              )}
+                              {log.tokenUsage && (
+                                <span
+                                  title={`Prompt: ${log.tokenUsage.promptTokens} | Completion: ${log.tokenUsage.completionTokens}`}
+                                  className="rounded bg-indigo-500/15 px-1 py-0.5 font-mono text-[9px] text-indigo-300"
+                                >
+                                  {log.tokenUsage.totalTokens} tok
+                                </span>
+                              )}
+                              <span
+                                className={
+                                  log.status === 'success'
+                                    ? 'text-emerald-400'
+                                    : log.status === 'error'
+                                      ? 'text-rose-400'
+                                      : 'text-slate-400'
+                                }
+                              >
+                                {log.status}
+                                {log.durationMs !== undefined
+                                  ? ` (${log.durationMs}ms)`
+                                  : ''}
+                                {log.attempts && log.attempts > 1
+                                  ? ` · ${log.attempts}x`
+                                  : ''}
+                              </span>
+                            </div>
                           </div>
                           {log.output && (
                             <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-slate-300">

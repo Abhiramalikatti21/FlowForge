@@ -1,9 +1,18 @@
+import type { TokenUsage } from '@flowforge/shared';
+
 export interface LLMGenerateRequest {
   prompt: string;
   systemInstruction?: string;
   temperature?: number;
   model?: string;
+  fallbackModels?: string[];
   responseMimeType?: string;
+  signal?: AbortSignal;
+}
+
+export interface LLMGenerateResult {
+  text: string;
+  usage?: TokenUsage;
 }
 
 /**
@@ -12,5 +21,6 @@ export interface LLMGenerateRequest {
 export interface LLMProvider {
   readonly name: string;
   generate(request: LLMGenerateRequest): Promise<string>;
+  generateWithUsage?(request: LLMGenerateRequest): Promise<LLMGenerateResult>;
   embed(texts: string[], model?: string): Promise<number[][]>;
 }

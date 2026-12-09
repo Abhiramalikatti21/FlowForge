@@ -3,13 +3,26 @@ import type {
   HttpFetchNodeData,
   LlmGenerateNodeData,
 } from '@flowforge/shared';
-import type { LLMProvider } from '../llm/provider.js';
+import type { LLMGenerateRequest, LLMProvider } from '../llm/provider.js';
+import { safeFetch, type DnsLookupFn } from '../security/ssrf.js';
 import type { NodeExecutorMap } from './executor.js';
 import { createRagNodeExecutors } from './ragNodes.js';
 import { createSecurityNodeExecutors } from './securityNodes.js';
 
 const MAX_FETCH_TEXT_LENGTH = 25_000;
 const FETCH_TIMEOUT_MS = 15_000;
+
+export interface NodeExecutorDeps {
+  dnsLookup?: DnsLookupFn;
+}
+
+function combineSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs: number
+): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
+}
 
 function stripHtmlToPlainText(html: string): string {
   return html
@@ -38,29 +51,29 @@ function cleanJsonFences(text: string): string {
   return trimmed;
 }
 
-export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
+async function callLlm(
+  llmProvider: LLMProvider,
+  req: LLMGenerateRequest
+) {
+  if (llmProvider.generateWithUsage) {
+    return llmProvider.generateWithUsage(req);
+  }
+  return { text: await llmProvider.generate(req), usage: undefined };
+}
+
+export function createNodeExecutors(
+  llmProvider: LLMProvider,
+  deps: NodeExecutorDeps = {}
+): NodeExecutorMap {
   return {
-    ...createSecurityNodeExecutors(),
+    ...createSecurityNodeExecutors({ dnsLookup: deps.dnsLookup }),
     ...createRagNodeExecutors(llmProvider),
-    http_fetch: async ({ resolvedData }) => {
+    http_fetch: async ({ resolvedData, signal }) => {
       const data = resolvedData as HttpFetchNodeData;
       const targetUrl = (data.url ?? '').trim();
 
       if (!targetUrl) {
         throw new Error('HTTP Fetch node requires a non-empty URL.');
-      }
-
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(targetUrl);
-      } catch {
-        throw new Error(`Invalid URL in HTTP Fetch node: "${targetUrl}"`);
-      }
-
-      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-        throw new Error(
-          `Unsupported protocol "${parsedUrl.protocol}" in HTTP Fetch node. Use http:// or https://.`
-        );
       }
 
       const method = data.method === 'POST' ? 'POST' : 'GET';
@@ -72,7 +85,7 @@ export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
       const init: RequestInit = {
         method,
         headers,
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: combineSignal(signal, FETCH_TIMEOUT_MS),
       };
 
       if (method === 'POST' && data.body !== undefined && data.body !== '') {
@@ -82,13 +95,25 @@ export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
         }
       }
 
-      const response = await fetch(parsedUrl.toString(), init);
+      const response = await safeFetch(targetUrl, init, {
+        dnsLookup: deps.dnsLookup,
+      });
       const rawText = await response.text();
 
       if (!response.ok) {
-        throw new Error(
-          `HTTP ${response.status} ${response.statusText} from ${parsedUrl.toString()}: ${rawText.slice(0, 300)}`
-        );
+        const err = new Error(
+          `HTTP ${response.status} ${response.statusText} from ${targetUrl}: ${rawText.slice(0, 300)}`
+        ) as Error & { retryable?: boolean };
+        // Only retry transient 408/429/5xx HTTP errors
+        if (
+          response.status >= 400 &&
+          response.status < 500 &&
+          response.status !== 408 &&
+          response.status !== 429
+        ) {
+          err.retryable = false;
+        }
+        throw err;
       }
 
       const contentType = response.headers.get('content-type') ?? '';
@@ -115,24 +140,26 @@ export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
       return { output: rawText.slice(0, MAX_FETCH_TEXT_LENGTH) };
     },
 
-    llm_generate: async ({ resolvedData, directInput }) => {
+    llm_generate: async ({ resolvedData, directInput, signal }) => {
       const data = resolvedData as LlmGenerateNodeData;
       const prompt = (data.promptTemplate ?? '').trim() || directInput;
       if (!prompt) {
         throw new Error('LLM Generate node requires a prompt or upstream input.');
       }
 
-      const output = await llmProvider.generate({
+      const { text, usage } = await callLlm(llmProvider, {
         prompt,
         systemInstruction: data.systemInstruction,
         temperature: data.temperature,
         model: data.model,
+        fallbackModels: data.fallbackModel ? [data.fallbackModel] : undefined,
+        signal,
       });
 
-      return { output };
+      return { output: text, tokenUsage: usage };
     },
 
-    extractor: async ({ resolvedData, directInput }) => {
+    extractor: async ({ resolvedData, directInput, signal }) => {
       const data = resolvedData as ExtractorNodeData;
       const sourceText = directInput.trim();
       if (!sourceText) {
@@ -155,20 +182,22 @@ export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
           .filter(Boolean)
           .join('\n\n');
 
-        const raw = await llmProvider.generate({
+        const { text: raw, usage } = await callLlm(llmProvider, {
           prompt,
           systemInstruction,
           temperature: 0.1,
           model: data.model,
+          fallbackModels: data.fallbackModel ? [data.fallbackModel] : undefined,
           responseMimeType: 'application/json',
+          signal,
         });
 
         const cleaned = cleanJsonFences(raw);
         try {
           const parsed = JSON.parse(cleaned);
-          return { output: JSON.stringify(parsed, null, 2) };
+          return { output: JSON.stringify(parsed, null, 2), tokenUsage: usage };
         } catch {
-          return { output: cleaned };
+          return { output: cleaned, tokenUsage: usage };
         }
       }
 
@@ -182,14 +211,16 @@ export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
         .filter(Boolean)
         .join('\n\n');
 
-      const output = await llmProvider.generate({
+      const { text, usage } = await callLlm(llmProvider, {
         prompt,
         systemInstruction,
         temperature: 0.2,
         model: data.model,
+        fallbackModels: data.fallbackModel ? [data.fallbackModel] : undefined,
+        signal,
       });
 
-      return { output };
+      return { output: text, tokenUsage: usage };
     },
   };
 }

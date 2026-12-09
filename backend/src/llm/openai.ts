@@ -1,5 +1,9 @@
 import { env } from '../config/env.js';
-import type { LLMGenerateRequest, LLMProvider } from './provider.js';
+import type {
+  LLMGenerateRequest,
+  LLMGenerateResult,
+  LLMProvider,
+} from './provider.js';
 
 interface OpenAIChatResponse {
   choices?: Array<{
@@ -7,6 +11,11 @@ interface OpenAIChatResponse {
       content?: string | null;
     };
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
   error?: {
     message?: string;
   };
@@ -50,6 +59,13 @@ export class OpenAIProvider implements LLMProvider {
   }
 
   async generate(request: LLMGenerateRequest): Promise<string> {
+    const res = await this.generateWithUsage(request);
+    return res.text;
+  }
+
+  async generateWithUsage(
+    request: LLMGenerateRequest
+  ): Promise<LLMGenerateResult> {
     this.assertKey();
 
     const model = request.model?.trim() || this.defaultModel;
@@ -77,6 +93,11 @@ export class OpenAIProvider implements LLMProvider {
       body.response_format = { type: 'json_object' };
     }
 
+    const timeoutSignal = AbortSignal.timeout(30_000);
+    const signal = request.signal
+      ? AbortSignal.any([request.signal, timeoutSignal])
+      : timeoutSignal;
+
     const response = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -84,7 +105,7 @@ export class OpenAIProvider implements LLMProvider {
         Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal,
     });
 
     const payload = (await response.json()) as OpenAIChatResponse;
@@ -101,7 +122,19 @@ export class OpenAIProvider implements LLMProvider {
       throw new Error('OpenAI API returned an empty response.');
     }
 
-    return text;
+    const usage = payload.usage
+      ? {
+          promptTokens: payload.usage.prompt_tokens ?? 0,
+          completionTokens: payload.usage.completion_tokens ?? 0,
+          totalTokens:
+            payload.usage.total_tokens ??
+            (payload.usage.prompt_tokens ?? 0) +
+              (payload.usage.completion_tokens ?? 0),
+          model,
+        }
+      : undefined;
+
+    return { text, usage };
   }
 
   async embed(texts: string[], model?: string): Promise<number[][]> {

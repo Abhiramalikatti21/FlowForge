@@ -7,8 +7,10 @@ import { runMigrations } from './db/migrate.js';
 import { seedStarterWorkflows } from './db/seed.js';
 import { createNodeExecutors } from './engine/nodes.js';
 import { createLLMProvider } from './llm/factory.js';
+import { closeRedis, initRedis, pingRedis } from './redis/client.js';
 import { registerWorkflowRoutes } from './routes/workflows.js';
 import { registerWsRoutes } from './routes/ws.js';
+import { metrics } from './services/metrics.js';
 import { RunManager } from './services/runManager.js';
 
 export async function buildApp() {
@@ -23,39 +25,58 @@ export async function buildApp() {
 
   await app.register(websocket);
 
-  const llmProvider = createLLMProvider();
+  const llmProvider = createLLMProvider(env.llmProvider, { useCache: true });
   const executors = createNodeExecutors(llmProvider);
   const runManager = new RunManager(executors);
+  await runManager.initDistributed();
 
   app.get('/health', async (_request, reply) => {
     try {
       await pool.query('SELECT 1');
-      return { status: 'ok', database: 'connected' };
+      const redisStatus = await pingRedis();
+      return {
+        status: 'ok',
+        database: 'connected',
+        redis: redisStatus,
+      };
     } catch (error) {
       reply.code(503);
       return {
         status: 'error',
         database: 'disconnected',
+        redis: await pingRedis(),
         message: error instanceof Error ? error.message : 'Unknown DB error',
       };
     }
   });
 
+  app.get('/api/metrics', async () => {
+    return metrics.getSnapshot();
+  });
+
+  app.get('/metrics', async (_request, reply) => {
+    reply.type('text/plain; version=0.0.4; charset=utf-8');
+    return metrics.toPrometheusText();
+  });
+
   registerWorkflowRoutes(app, runManager);
   registerWsRoutes(app, runManager);
 
-  return app;
+  return { app, runManager };
 }
 
 async function start() {
   await waitForDatabase();
   await runMigrations();
   await seedStarterWorkflows();
+  await initRedis();
 
-  const app = await buildApp();
+  const { app, runManager } = await buildApp();
 
   const shutdown = async () => {
+    await runManager.close();
     await app.close();
+    await closeRedis();
     await pool.end();
     process.exit(0);
   };

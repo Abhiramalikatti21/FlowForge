@@ -1,11 +1,14 @@
 import { createContext, useContext } from 'react';
-import type { NodeExecutionStatus } from '@flowforge/shared';
+import type { NodeExecutionStatus, TokenUsage } from '@flowforge/shared';
 
 export interface NodeRuntimeState {
   status: NodeExecutionStatus;
   output?: string;
   error?: string;
   durationMs?: number;
+  attempts?: number;
+  cached?: boolean;
+  tokenUsage?: TokenUsage;
 }
 
 export interface ExecutionContextValue {

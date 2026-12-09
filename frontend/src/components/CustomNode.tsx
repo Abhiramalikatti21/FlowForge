@@ -200,6 +200,28 @@ export function CustomNode({ id, type, data, selected }: NodeProps<FlowNode>) {
           {preview}
         </p>
 
+        {(runtime.cached ||
+          runtime.tokenUsage ||
+          (runtime.attempts && runtime.attempts > 1)) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {runtime.cached && (
+              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300">
+                Cached
+              </span>
+            )}
+            {runtime.tokenUsage && (
+              <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] text-indigo-300">
+                {runtime.tokenUsage.totalTokens} tok
+              </span>
+            )}
+            {runtime.attempts && runtime.attempts > 1 && (
+              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
+                {runtime.attempts} attempts
+              </span>
+            )}
+          </div>
+        )}
+
         {runtime.error && (
           <p className="mt-1.5 line-clamp-2 rounded bg-rose-500/10 px-2 py-1 text-[10px] text-rose-300">
             {runtime.error}
