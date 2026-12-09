@@ -1,0 +1,305 @@
+import type {
+  ConditionNodeData,
+  ConditionOperator,
+  ExtractorNodeData,
+  HttpFetchNodeData,
+  InputNodeData,
+  LlmGenerateNodeData,
+  NodeType,
+  OutputNodeData,
+  WorkflowNodeData,
+} from '@flowforge/shared';
+
+interface NodeConfigFormProps {
+  nodeId: string;
+  nodeType: NodeType;
+  data: WorkflowNodeData;
+  onChange: (nextData: WorkflowNodeData) => void;
+}
+
+const INPUT_CLASS =
+  'w-full rounded-lg border border-border bg-canvas px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none transition focus:border-indigo-500';
+
+const LABEL_CLASS = 'block text-[11px] font-medium text-slate-300';
+
+function VariableHintBadge({ nodeId }: { nodeId: string }) {
+  return (
+    <span
+      title={`Supports {{input}} or {{${nodeId}.output}} from upstream nodes`}
+      className="inline-flex items-center rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300"
+    >
+      {'{{input}}'} / {'{{id.output}}'}
+    </span>
+  );
+}
+
+export function NodeConfigForm({
+  nodeId,
+  nodeType,
+  data,
+  onChange,
+}: NodeConfigFormProps) {
+  const updateField = <K extends string>(key: K, value: unknown) => {
+    onChange({
+      ...data,
+      [key]: value,
+    } as WorkflowNodeData);
+  };
+
+  return (
+    <div className="space-y-3.5">
+      {/* Common Label Field */}
+      <div>
+        <label className={LABEL_CLASS}>Node Label</label>
+        <input
+          type="text"
+          value={data.label ?? ''}
+          onChange={(e) => updateField('label', e.target.value)}
+          placeholder="Step name"
+          className={`${INPUT_CLASS} mt-1`}
+        />
+      </div>
+
+      {nodeType === 'input' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Format</label>
+            <select
+              value={(data as InputNodeData).inputFormat ?? 'text'}
+              onChange={(e) => updateField('inputFormat', e.target.value)}
+              className={`${INPUT_CLASS} mt-1`}
+            >
+              <option value="text">Plain Text</option>
+              <option value="url">URL</option>
+              <option value="json">JSON</option>
+            </select>
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>Input Value</label>
+            <textarea
+              rows={5}
+              value={(data as InputNodeData).value ?? ''}
+              onChange={(e) => updateField('value', e.target.value)}
+              placeholder="Enter text, JSON payload, or URL..."
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+        </>
+      )}
+
+      {nodeType === 'http_fetch' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>HTTP Method</label>
+            <select
+              value={(data as HttpFetchNodeData).method ?? 'GET'}
+              onChange={(e) => updateField('method', e.target.value)}
+              className={`${INPUT_CLASS} mt-1`}
+            >
+              <option value="GET">GET</option>
+              <option value="POST">POST</option>
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Target URL</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <input
+              type="text"
+              value={(data as HttpFetchNodeData).url ?? ''}
+              onChange={(e) => updateField('url', e.target.value)}
+              placeholder="https://api.example.com/data or {{input}}"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          {(data as HttpFetchNodeData).method === 'POST' && (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label className={LABEL_CLASS}>Request Body (JSON)</label>
+                <VariableHintBadge nodeId={nodeId} />
+              </div>
+              <textarea
+                rows={4}
+                value={(data as HttpFetchNodeData).body ?? ''}
+                onChange={(e) => updateField('body', e.target.value)}
+                placeholder='{"text": "{{input}}"}'
+                className={`${INPUT_CLASS} mt-1 font-mono`}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {nodeType === 'llm_generate' && (
+        <>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Prompt Template</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={5}
+              value={(data as LlmGenerateNodeData).promptTemplate ?? ''}
+              onChange={(e) => updateField('promptTemplate', e.target.value)}
+              placeholder="Summarize the following content:\n\n{{input}}"
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>System Instruction</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={3}
+              value={(data as LlmGenerateNodeData).systemInstruction ?? ''}
+              onChange={(e) => updateField('systemInstruction', e.target.value)}
+              placeholder="Optional role or tone guidance..."
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className={LABEL_CLASS}>Temperature</label>
+              <span className="font-mono text-[11px] text-indigo-300">
+                {((data as LlmGenerateNodeData).temperature ?? 0.4).toFixed(1)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="1.5"
+              step="0.1"
+              value={(data as LlmGenerateNodeData).temperature ?? 0.4}
+              onChange={(e) =>
+                updateField('temperature', parseFloat(e.target.value))
+              }
+              className="mt-1.5 w-full accent-indigo-500"
+            />
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>Model Override (Optional)</label>
+            <input
+              type="text"
+              value={(data as LlmGenerateNodeData).model ?? ''}
+              onChange={(e) => updateField('model', e.target.value)}
+              placeholder="gemini-2.5-flash (default)"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+        </>
+      )}
+
+      {nodeType === 'extractor' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Extraction Mode</label>
+            <select
+              value={(data as ExtractorNodeData).mode ?? 'json'}
+              onChange={(e) => updateField('mode', e.target.value)}
+              className={`${INPUT_CLASS} mt-1`}
+            >
+              <option value="json">Structured JSON</option>
+              <option value="bullets">Concise Bullet Points</option>
+            </select>
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>Target Fields / Topics</label>
+            <input
+              type="text"
+              value={(data as ExtractorNodeData).fields ?? ''}
+              onChange={(e) => updateField('fields', e.target.value)}
+              placeholder="title, summary, action_items, sentiment"
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Additional Instructions</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={3}
+              value={(data as ExtractorNodeData).instructions ?? ''}
+              onChange={(e) => updateField('instructions', e.target.value)}
+              placeholder="Optional extraction rules or formatting hints..."
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+        </>
+      )}
+
+      {nodeType === 'condition' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Operator</label>
+            <select
+              value={(data as ConditionNodeData).operator ?? 'contains'}
+              onChange={(e) =>
+                updateField('operator', e.target.value as ConditionOperator)
+              }
+              className={`${INPUT_CLASS} mt-1`}
+            >
+              <option value="contains">Contains</option>
+              <option value="not_contains">Does Not Contain</option>
+              <option value="equals">Equals</option>
+              <option value="length_gt">Length Greater Than</option>
+              <option value="regex">Matches Regex</option>
+            </select>
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>Comparison Value</label>
+            <input
+              type="text"
+              value={(data as ConditionNodeData).value ?? ''}
+              onChange={(e) => updateField('value', e.target.value)}
+              placeholder={
+                (data as ConditionNodeData).operator === 'length_gt'
+                  ? '100'
+                  : (data as ConditionNodeData).operator === 'regex'
+                    ? '(bug|error)'
+                    : 'bug'
+              }
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={(data as ConditionNodeData).caseSensitive ?? false}
+              onChange={(e) => updateField('caseSensitive', e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border bg-canvas accent-indigo-500"
+            />
+            <span>Case-sensitive match</span>
+          </label>
+        </>
+      )}
+
+      {nodeType === 'output' && (
+        <div>
+          <label className={LABEL_CLASS}>Display Format</label>
+          <select
+            value={(data as OutputNodeData).format ?? 'markdown'}
+            onChange={(e) => updateField('format', e.target.value)}
+            className={`${INPUT_CLASS} mt-1`}
+          >
+            <option value="markdown">Markdown / Rich Text</option>
+            <option value="text">Plain Text</option>
+            <option value="json">Formatted JSON</option>
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}

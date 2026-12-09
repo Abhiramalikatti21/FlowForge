@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addEdge,
   ReactFlowProvider,
@@ -12,12 +12,21 @@ import type {
   WorkflowEdge,
   WorkflowGraph,
   WorkflowNode,
+  WorkflowNodeData,
   WorkflowRecord,
+  WorkflowRunRecord,
+  WsExecutionEvent,
 } from '@flowforge/shared';
-import { api, type StarterTemplateDto } from './api/client';
+import { ApiError, WS_URL, api, type StarterTemplateDto } from './api/client';
 import type { FlowNode } from './components/CustomNode';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightSidebar } from './components/RightSidebar';
+import type { LiveLogEntry } from './components/RunHistoryPanel';
+import {
+  ToastContainer,
+  type ToastItem,
+  type ToastVariant,
+} from './components/ToastContainer';
 import { TopBar } from './components/TopBar';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
 import {
@@ -66,6 +75,21 @@ function toSharedGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
   };
 }
 
+function mapRunLogsToNodeStates(
+  run: WorkflowRunRecord
+): Record<string, NodeRuntimeState> {
+  const mapped: Record<string, NodeRuntimeState> = {};
+  for (const log of run.node_logs) {
+    mapped[log.nodeId] = {
+      status: log.status,
+      output: log.output,
+      error: log.error,
+      durationMs: log.durationMs,
+    };
+  }
+  return mapped;
+}
+
 function FlowForgeWorkspace() {
   const [healthStatus, setHealthStatus] = useState<'checking' | 'ok' | 'error'>(
     'checking'
@@ -84,12 +108,68 @@ function FlowForgeWorkspace() {
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+
   const [nodeStates, setNodeStates] = useState<Record<string, NodeRuntimeState>>(
     {}
   );
+  const [liveLogs, setLiveLogs] = useState<LiveLogEntry[]>([]);
+  const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((curr) => curr.filter((t) => t.id !== id));
+  }, []);
+
+  const addToast = useCallback(
+    (variant: ToastVariant, title: string, message?: string) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((curr) => [...curr, { id, variant, title, message }]);
+      const durationMs = variant === 'error' ? 8000 : 4500;
+      setTimeout(() => {
+        setToasts((curr) => curr.filter((t) => t.id !== id));
+      }, durationMs);
+    },
+    []
+  );
+
+  const closeActiveSocket = useCallback(() => {
+    if (wsRef.current) {
+      wsRef.current.onopen = null;
+      wsRef.current.onmessage = null;
+      wsRef.current.onerror = null;
+      wsRef.current.onclose = null;
+      if (
+        wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING
+      ) {
+        wsRef.current.close();
+      }
+      wsRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      closeActiveSocket();
+    };
+  }, [closeActiveSocket]);
+
+  const refreshRunHistory = useCallback(async (workflowId: string) => {
+    try {
+      const history = await api.listWorkflowRuns(workflowId);
+      setRuns(history);
+    } catch {
+      // Non-blocking history fetch
+    }
+  }, []);
 
   const loadWorkflowIntoCanvas = useCallback(
     (wf: WorkflowRecord) => {
+      closeActiveSocket();
+      setIsRunning(false);
       setActiveWorkflowId(wf.id);
       setWorkflowName(wf.name);
       setWorkflowDesc(wf.description ?? '');
@@ -97,9 +177,12 @@ function FlowForgeWorkspace() {
       setEdges(toFlowEdges(wf.graph_json.edges ?? []));
       setSelectedNodeId(null);
       setNodeStates({});
+      setLiveLogs([]);
+      setSelectedRunId(null);
       setIsDirty(false);
+      void refreshRunHistory(wf.id);
     },
-    [setEdges, setNodes]
+    [closeActiveSocket, refreshRunHistory, setEdges, setNodes]
   );
 
   useEffect(() => {
@@ -129,7 +212,15 @@ function FlowForgeWorkspace() {
           loadWorkflowIntoCanvas(wfList[0]);
         }
       } catch (err) {
-        console.error('Failed to load initial workflows:', err);
+        if (!cancelled) {
+          addToast(
+            'error',
+            'Failed to load workflows',
+            err instanceof Error
+              ? err.message
+              : 'Could not reach the FlowForge backend.'
+          );
+        }
       }
     }
 
@@ -137,7 +228,7 @@ function FlowForgeWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [loadWorkflowIntoCanvas]);
+  }, [addToast, loadWorkflowIntoCanvas]);
 
   const handleNodesChange: typeof onNodesChange = useCallback(
     (changes) => {
@@ -205,6 +296,18 @@ function FlowForgeWorkspace() {
     [addNodeAtPosition, nodes.length]
   );
 
+  const handleUpdateNodeData = useCallback(
+    (nodeId: string, nextData: WorkflowNodeData) => {
+      setNodes((curr) =>
+        curr.map((node) =>
+          node.id === nodeId ? { ...node, data: nextData } : node
+        )
+      );
+      setIsDirty(true);
+    },
+    [setNodes]
+  );
+
   const handleDeleteNode = useCallback(
     (nodeId: string) => {
       setNodes((curr) => curr.filter((n) => n.id !== nodeId));
@@ -219,69 +322,110 @@ function FlowForgeWorkspace() {
     [selectedNodeId, setEdges, setNodes]
   );
 
-  const handleSave = useCallback(async () => {
-    setIsSaving(true);
-    try {
-      const graph_json = toSharedGraph(nodes, edges);
-      if (activeWorkflowId) {
-        const updated = await api.updateWorkflow(activeWorkflowId, {
+  const saveWorkflow = useCallback(
+    async (silent = false): Promise<WorkflowRecord | null> => {
+      setIsSaving(true);
+      try {
+        const graph_json = toSharedGraph(nodes, edges);
+        if (activeWorkflowId) {
+          const updated = await api.updateWorkflow(activeWorkflowId, {
+            name: workflowName,
+            description: workflowDesc,
+            graph_json,
+          });
+          setWorkflows((curr) =>
+            curr.map((w) => (w.id === updated.id ? updated : w))
+          );
+          setIsDirty(false);
+          if (!silent) {
+            addToast('success', 'Workflow saved', `"${updated.name}" updated.`);
+          }
+          return updated;
+        }
+
+        const created = await api.createWorkflow({
           name: workflowName,
           description: workflowDesc,
           graph_json,
         });
-        setWorkflows((curr) =>
-          curr.map((w) => (w.id === updated.id ? updated : w))
-        );
+        setWorkflows((curr) => [created, ...curr]);
+        setActiveWorkflowId(created.id);
         setIsDirty(false);
-        return updated;
+        if (!silent) {
+          addToast('success', 'Workflow created', `"${created.name}" saved.`);
+        }
+        return created;
+      } catch (err) {
+        addToast(
+          'error',
+          'Save failed',
+          err instanceof Error ? err.message : 'Unable to save workflow.'
+        );
+        return null;
+      } finally {
+        setIsSaving(false);
       }
-
-      const created = await api.createWorkflow({
-        name: workflowName,
-        description: workflowDesc,
-        graph_json,
-      });
-      setWorkflows((curr) => [created, ...curr]);
-      setActiveWorkflowId(created.id);
-      setIsDirty(false);
-      return created;
-    } finally {
-      setIsSaving(false);
-    }
-  }, [activeWorkflowId, edges, nodes, workflowDesc, workflowName]);
+    },
+    [activeWorkflowId, addToast, edges, nodes, workflowDesc, workflowName]
+  );
 
   const handleDeleteWorkflow = useCallback(
     async (id: string) => {
-      await api.deleteWorkflow(id);
-      setWorkflows((curr) => curr.filter((w) => w.id !== id));
-      if (activeWorkflowId === id) {
-        setActiveWorkflowId(null);
-        setWorkflowName('Untitled Workflow');
-        setWorkflowDesc('');
-        setNodes([]);
-        setEdges([]);
-        setSelectedNodeId(null);
-        setNodeStates({});
-        setIsDirty(false);
+      try {
+        await api.deleteWorkflow(id);
+        setWorkflows((curr) => curr.filter((w) => w.id !== id));
+        if (activeWorkflowId === id) {
+          closeActiveSocket();
+          setIsRunning(false);
+          setActiveWorkflowId(null);
+          setWorkflowName('Untitled Workflow');
+          setWorkflowDesc('');
+          setNodes([]);
+          setEdges([]);
+          setSelectedNodeId(null);
+          setNodeStates({});
+          setLiveLogs([]);
+          setRuns([]);
+          setSelectedRunId(null);
+          setIsDirty(false);
+        }
+        addToast('info', 'Workflow deleted');
+      } catch (err) {
+        addToast(
+          'error',
+          'Delete failed',
+          err instanceof Error ? err.message : 'Could not delete workflow.'
+        );
       }
     },
-    [activeWorkflowId, setEdges, setNodes]
+    [activeWorkflowId, addToast, closeActiveSocket, setEdges, setNodes]
   );
 
   const handleLoadTemplate = useCallback(
     async (template: StarterTemplateDto) => {
-      const created = await api.createWorkflow({
-        name: template.name,
-        description: template.description,
-        graph_json: template.graph_json,
-      });
-      setWorkflows((curr) => [created, ...curr]);
-      loadWorkflowIntoCanvas(created);
+      try {
+        const created = await api.createWorkflow({
+          name: template.name,
+          description: template.description,
+          graph_json: template.graph_json,
+        });
+        setWorkflows((curr) => [created, ...curr]);
+        loadWorkflowIntoCanvas(created);
+        addToast('info', 'Template loaded', `Created "${created.name}".`);
+      } catch (err) {
+        addToast(
+          'error',
+          'Failed to load template',
+          err instanceof Error ? err.message : 'Network error.'
+        );
+      }
     },
-    [loadWorkflowIntoCanvas]
+    [addToast, loadWorkflowIntoCanvas]
   );
 
   const handleNewWorkflow = useCallback(() => {
+    closeActiveSocket();
+    setIsRunning(false);
     setActiveWorkflowId(null);
     setWorkflowName('Untitled Workflow');
     setWorkflowDesc('');
@@ -289,20 +433,246 @@ function FlowForgeWorkspace() {
     setEdges([]);
     setSelectedNodeId(null);
     setNodeStates({});
+    setLiveLogs([]);
+    setRuns([]);
+    setSelectedRunId(null);
     setIsDirty(false);
-  }, [setEdges, setNodes]);
+  }, [closeActiveSocket, setEdges, setNodes]);
 
   const handleRun = useCallback(async () => {
-    setIsRunning(true);
-    try {
-      const saved = isDirty || !activeWorkflowId ? await handleSave() : null;
-      const targetId = saved?.id ?? activeWorkflowId;
-      if (!targetId) return;
-      await api.runWorkflow(targetId, toSharedGraph(nodes, edges));
-    } finally {
-      setIsRunning(false);
+    if (nodes.length === 0) {
+      addToast(
+        'warning',
+        'Empty canvas',
+        'Add at least one node before running the workflow.'
+      );
+      return;
     }
-  }, [activeWorkflowId, edges, handleSave, isDirty, nodes]);
+
+    closeActiveSocket();
+    setSelectedRunId(null);
+    setIsRunning(true);
+
+    let targetId = activeWorkflowId;
+    if (isDirty || !targetId) {
+      const saved = await saveWorkflow(true);
+      if (!saved) {
+        setIsRunning(false);
+        return;
+      }
+      targetId = saved.id;
+    }
+
+    const initialStates: Record<string, NodeRuntimeState> = {};
+    for (const node of nodes) {
+      initialStates[node.id] = { status: 'idle' };
+    }
+    setNodeStates(initialStates);
+    setLiveLogs([]);
+
+    let runId: string;
+    try {
+      const res = await api.runWorkflow(targetId);
+      runId = res.runId;
+    } catch (err) {
+      setIsRunning(false);
+      if (err instanceof ApiError && err.status === 400) {
+        const isCycle =
+          (err.cycleNodeIds && err.cycleNodeIds.length > 0) ||
+          /cycle/i.test(err.message);
+        addToast(
+          'error',
+          isCycle ? 'Cycle Detected (400)' : 'Invalid Workflow Graph (400)',
+          err.message
+        );
+      } else {
+        addToast(
+          'error',
+          'Failed to start run',
+          err instanceof Error ? err.message : 'Network error.'
+        );
+      }
+      return;
+    }
+
+    let completed = false;
+    let sawNodeError = false;
+    const ws = new WebSocket(`${WS_URL}/ws/runs/${runId}`);
+    wsRef.current = ws;
+
+    ws.onmessage = (messageEvent) => {
+      let event: WsExecutionEvent;
+      try {
+        event = JSON.parse(String(messageEvent.data)) as WsExecutionEvent;
+      } catch {
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+
+      switch (event.type) {
+        case 'node:start': {
+          setNodeStates((curr) => ({
+            ...curr,
+            [event.nodeId]: { status: 'running' },
+          }));
+          setLiveLogs((curr) => [
+            ...curr,
+            {
+              id: `${event.nodeId}-start-${Date.now()}`,
+              nodeId: event.nodeId,
+              type: 'start',
+              message: 'Executing node...',
+              timestamp: event.timestamp || nowIso,
+            },
+          ]);
+          break;
+        }
+
+        case 'node:success': {
+          setNodeStates((curr) => ({
+            ...curr,
+            [event.nodeId]: {
+              status: 'success',
+              output: event.output,
+              durationMs: event.durationMs,
+            },
+          }));
+          setLiveLogs((curr) => [
+            ...curr,
+            {
+              id: `${event.nodeId}-success-${Date.now()}`,
+              nodeId: event.nodeId,
+              type: 'success',
+              message: event.output
+                ? event.output.slice(0, 120)
+                : 'Completed with empty output.',
+              durationMs: event.durationMs,
+              timestamp: nowIso,
+            },
+          ]);
+          break;
+        }
+
+        case 'node:skipped': {
+          setNodeStates((curr) => ({
+            ...curr,
+            [event.nodeId]: { status: 'skipped' },
+          }));
+          setLiveLogs((curr) => [
+            ...curr,
+            {
+              id: `${event.nodeId}-skipped-${Date.now()}`,
+              nodeId: event.nodeId,
+              type: 'skipped',
+              message: 'Skipped on inactive condition branch.',
+              timestamp: nowIso,
+            },
+          ]);
+          break;
+        }
+
+        case 'node:error': {
+          sawNodeError = true;
+          setNodeStates((curr) => ({
+            ...curr,
+            [event.nodeId]: {
+              status: 'error',
+              error: event.error,
+              durationMs: event.durationMs,
+            },
+          }));
+          setLiveLogs((curr) => [
+            ...curr,
+            {
+              id: `${event.nodeId}-error-${Date.now()}`,
+              nodeId: event.nodeId,
+              type: 'error',
+              message: event.error,
+              durationMs: event.durationMs,
+              timestamp: nowIso,
+            },
+          ]);
+
+          const isApiKeyMissing = /GEMINI_API_KEY/i.test(event.error);
+          addToast(
+            'error',
+            isApiKeyMissing
+              ? 'Missing GEMINI_API_KEY'
+              : `Node "${event.nodeId}" failed`,
+            event.error
+          );
+          break;
+        }
+
+        case 'run:complete': {
+          completed = true;
+          setIsRunning(false);
+          setLiveLogs((curr) => [
+            ...curr,
+            {
+              id: `run-complete-${Date.now()}`,
+              nodeId: 'workflow',
+              type: 'complete',
+              message: `Run ${event.status} in ${event.totalDurationMs}ms.`,
+              durationMs: event.totalDurationMs,
+              timestamp: nowIso,
+            },
+          ]);
+
+          if (event.status === 'completed') {
+            addToast(
+              'success',
+              'Workflow completed',
+              `Finished in ${event.totalDurationMs}ms.`
+            );
+          } else if (!sawNodeError) {
+            addToast('error', 'Workflow run failed', 'Check execution logs.');
+          }
+
+          void refreshRunHistory(targetId);
+          closeActiveSocket();
+          break;
+        }
+      }
+    };
+
+    ws.onerror = () => {
+      if (!completed) {
+        setIsRunning(false);
+        addToast(
+          'error',
+          'WebSocket connection error',
+          'Lost real-time stream to backend.'
+        );
+      }
+    };
+
+    ws.onclose = () => {
+      if (!completed) {
+        setIsRunning(false);
+        void refreshRunHistory(targetId);
+      }
+    };
+  }, [
+    activeWorkflowId,
+    addToast,
+    closeActiveSocket,
+    isDirty,
+    nodes,
+    refreshRunHistory,
+    saveWorkflow,
+  ]);
+
+  const handleSelectHistoricalRun = useCallback((run: WorkflowRunRecord) => {
+    setSelectedRunId(run.id);
+    setNodeStates(mapRunLogsToNodeStates(run));
+  }, []);
+
+  const handleClearSelectedRun = useCallback(() => {
+    setSelectedRunId(null);
+    setNodeStates({});
+  }, []);
 
   const selectedNode = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -325,7 +695,7 @@ function FlowForgeWorkspace() {
           isRunning={isRunning}
           showHistory={showHistory}
           onToggleHistory={() => setShowHistory((prev) => !prev)}
-          onSave={() => void handleSave()}
+          onSave={() => void saveWorkflow(false)}
           onRun={() => void handleRun()}
           onNewWorkflow={handleNewWorkflow}
           healthStatus={healthStatus}
@@ -358,9 +728,18 @@ function FlowForgeWorkspace() {
           <RightSidebar
             selectedNode={selectedNode}
             showHistory={showHistory}
+            onUpdateNodeData={handleUpdateNodeData}
             onDeleteNode={handleDeleteNode}
+            liveLogs={liveLogs}
+            isRunning={isRunning}
+            runs={runs}
+            selectedRunId={selectedRunId}
+            onSelectRun={handleSelectHistoricalRun}
+            onClearSelectedRun={handleClearSelectedRun}
           />
         </div>
+
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>
     </ExecutionContext.Provider>
   );
