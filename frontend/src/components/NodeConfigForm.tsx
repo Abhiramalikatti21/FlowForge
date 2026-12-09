@@ -190,7 +190,7 @@ export function NodeConfigForm({
               type="text"
               value={(data as LlmGenerateNodeData).model ?? ''}
               onChange={(e) => updateField('model', e.target.value)}
-              placeholder="gemini-2.5-flash (default)"
+              placeholder="gemini-3.5-flash-lite (default)"
               className={`${INPUT_CLASS} mt-1 font-mono`}
             />
           </div>
