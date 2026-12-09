@@ -4,7 +4,14 @@ export type NodeType =
   | 'llm_generate'
   | 'extractor'
   | 'condition'
-  | 'output';
+  | 'output'
+  | 'ssl_check'
+  | 'security_headers'
+  | 'dns_lookup'
+  | 'secret_scan'
+  | 'webhook_notify'
+  | 'rag_ingest'
+  | 'rag_retrieve';
 
 export type NodeExecutionStatus =
   | 'idle'
@@ -60,13 +67,62 @@ export interface OutputNodeData extends BaseNodeData {
   format?: 'text' | 'json' | 'markdown';
 }
 
+export interface SslCheckNodeData extends BaseNodeData {
+  host: string;
+  port?: number;
+  timeoutMs?: number;
+}
+
+export interface SecurityHeadersNodeData extends BaseNodeData {
+  url: string;
+  timeoutMs?: number;
+}
+
+export interface DnsLookupNodeData extends BaseNodeData {
+  domain: string;
+  checkEmailAuth?: boolean;
+}
+
+export interface SecretScanNodeData extends BaseNodeData {
+  targetText?: string;
+  failOnFindings?: boolean;
+}
+
+export interface WebhookNotifyNodeData extends BaseNodeData {
+  webhookUrl: string;
+  messageTemplate: string;
+  format?: 'generic' | 'slack' | 'discord';
+}
+
+export interface RagIngestNodeData extends BaseNodeData {
+  collection: string;
+  source?: string;
+  chunkSize?: number;
+  chunkOverlap?: number;
+  replaceCollection?: boolean;
+}
+
+export interface RagRetrieveNodeData extends BaseNodeData {
+  collection: string;
+  query?: string;
+  topK?: number;
+  minScore?: number;
+}
+
 export type WorkflowNodeData =
   | InputNodeData
   | HttpFetchNodeData
   | LlmGenerateNodeData
   | ExtractorNodeData
   | ConditionNodeData
-  | OutputNodeData;
+  | OutputNodeData
+  | SslCheckNodeData
+  | SecurityHeadersNodeData
+  | DnsLookupNodeData
+  | SecretScanNodeData
+  | WebhookNotifyNodeData
+  | RagIngestNodeData
+  | RagRetrieveNodeData;
 
 export interface WorkflowNode<TData extends WorkflowNodeData = WorkflowNodeData> {
   id: string;

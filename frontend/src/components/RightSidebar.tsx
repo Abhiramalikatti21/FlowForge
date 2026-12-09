@@ -71,7 +71,13 @@ export function RightSidebar({
     const isJsonOutput =
       (selectedNode.type === 'output' &&
         (selectedNode.data as OutputNodeData).format === 'json') ||
-      selectedNode.type === 'http_fetch';
+      selectedNode.type === 'http_fetch' ||
+      selectedNode.type === 'ssl_check' ||
+      selectedNode.type === 'security_headers' ||
+      selectedNode.type === 'dns_lookup' ||
+      selectedNode.type === 'secret_scan' ||
+      selectedNode.type === 'webhook_notify' ||
+      selectedNode.type === 'rag_ingest';
     setViewMode(isJsonOutput ? 'raw' : 'preview');
   }, [selectedNode?.id, selectedNode?.type]);
 

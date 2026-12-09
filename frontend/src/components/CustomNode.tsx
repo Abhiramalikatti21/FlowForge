@@ -1,6 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type {
   ConditionNodeData,
+  DnsLookupNodeData,
   ExtractorNodeData,
   HttpFetchNodeData,
   InputNodeData,
@@ -8,6 +9,12 @@ import type {
   NodeExecutionStatus,
   NodeType,
   OutputNodeData,
+  RagIngestNodeData,
+  RagRetrieveNodeData,
+  SecretScanNodeData,
+  SecurityHeadersNodeData,
+  SslCheckNodeData,
+  WebhookNotifyNodeData,
   WorkflowNodeData,
 } from '@flowforge/shared';
 import { NODE_META_MAP } from '../constants/nodes';
@@ -44,6 +51,36 @@ function getNodePreview(type: NodeType, data: WorkflowNodeData, liveOutput?: str
       }
       const d = data as OutputNodeData;
       return `Format: ${d.format || 'markdown'}`;
+    }
+    case 'ssl_check': {
+      const d = data as SslCheckNodeData;
+      return `TLS ${d.host || '{{input}}'}:${d.port ?? 443}`;
+    }
+    case 'security_headers': {
+      const d = data as SecurityHeadersNodeData;
+      return `Audit ${d.url || '{{input}}'}`;
+    }
+    case 'dns_lookup': {
+      const d = data as DnsLookupNodeData;
+      return `DNS ${d.domain || '{{input}}'}`;
+    }
+    case 'secret_scan': {
+      const d = data as SecretScanNodeData;
+      return d.targetText?.trim()
+        ? 'Scanning configured text'
+        : 'Scanning {{input}} for secrets';
+    }
+    case 'webhook_notify': {
+      const d = data as WebhookNotifyNodeData;
+      return `${(d.format || 'generic').toUpperCase()} → ${d.webhookUrl || '(no url)'}`;
+    }
+    case 'rag_ingest': {
+      const d = data as RagIngestNodeData;
+      return `Ingest → "${d.collection || 'default'}"`;
+    }
+    case 'rag_retrieve': {
+      const d = data as RagRetrieveNodeData;
+      return `Top ${d.topK ?? 4} from "${d.collection || 'default'}" (≥${d.minScore ?? 0.45})`;
     }
   }
 }

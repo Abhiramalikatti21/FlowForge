@@ -24,6 +24,7 @@ describe('Node Executors & LLM Adapter', () => {
     const mockLlm: LLMProvider = {
       name: 'mock',
       generate: vi.fn().mockResolvedValue('{"title":"FlowForge","topic":"DAG AI Platform"}'),
+      embed: vi.fn().mockResolvedValue([]),
     };
 
     const executors = createNodeExecutors(mockLlm);

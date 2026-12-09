@@ -2,12 +2,19 @@ import { useEffect, useState } from 'react';
 import type {
   ConditionNodeData,
   ConditionOperator,
+  DnsLookupNodeData,
   ExtractorNodeData,
   HttpFetchNodeData,
   InputNodeData,
   LlmGenerateNodeData,
   NodeType,
   OutputNodeData,
+  RagIngestNodeData,
+  RagRetrieveNodeData,
+  SecretScanNodeData,
+  SecurityHeadersNodeData,
+  SslCheckNodeData,
+  WebhookNotifyNodeData,
   WorkflowNodeData,
 } from '@flowforge/shared';
 
@@ -357,6 +364,291 @@ export function NodeConfigForm({
             <option value="json">Formatted JSON</option>
           </select>
         </div>
+      )}
+
+      {nodeType === 'ssl_check' && (
+        <>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Hostname or Domain</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <input
+              type="text"
+              value={(data as SslCheckNodeData).host ?? ''}
+              onChange={(e) => updateField('host', e.target.value)}
+              placeholder="github.com or {{input}}"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <div>
+            <label className={LABEL_CLASS}>TLS Port</label>
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              value={(data as SslCheckNodeData).port ?? 443}
+              onChange={(e) =>
+                updateField('port', parseInt(e.target.value, 10) || 443)
+              }
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+        </>
+      )}
+
+      {nodeType === 'security_headers' && (
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label className={LABEL_CLASS}>Target URL</label>
+            <VariableHintBadge nodeId={nodeId} />
+          </div>
+          <input
+            type="text"
+            value={(data as SecurityHeadersNodeData).url ?? ''}
+            onChange={(e) => updateField('url', e.target.value)}
+            placeholder="https://example.com or https://{{input}}"
+            className={`${INPUT_CLASS} mt-1 font-mono`}
+          />
+        </div>
+      )}
+
+      {nodeType === 'dns_lookup' && (
+        <>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Domain Name</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <input
+              type="text"
+              value={(data as DnsLookupNodeData).domain ?? ''}
+              onChange={(e) => updateField('domain', e.target.value)}
+              placeholder="github.com or {{input}}"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={(data as DnsLookupNodeData).checkEmailAuth ?? true}
+              onChange={(e) => updateField('checkEmailAuth', e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border bg-canvas accent-indigo-500"
+            />
+            <span>Verify SPF &amp; DMARC records</span>
+          </label>
+        </>
+      )}
+
+      {nodeType === 'secret_scan' && (
+        <>
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>
+                Text to Scan (Leave blank for {'{{input}}'})
+              </label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={4}
+              value={(data as SecretScanNodeData).targetText ?? ''}
+              onChange={(e) => updateField('targetText', e.target.value)}
+              placeholder="Optional override; otherwise scans upstream {{input}}..."
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={(data as SecretScanNodeData).failOnFindings ?? false}
+              onChange={(e) => updateField('failOnFindings', e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border bg-canvas accent-rose-500"
+            />
+            <span>Fail workflow node if secrets are found</span>
+          </label>
+        </>
+      )}
+
+      {nodeType === 'webhook_notify' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Payload Format</label>
+            <select
+              value={(data as WebhookNotifyNodeData).format ?? 'generic'}
+              onChange={(e) => updateField('format', e.target.value)}
+              className={`${INPUT_CLASS} mt-1`}
+            >
+              <option value="generic">Generic JSON</option>
+              <option value="slack">Slack Incoming Webhook</option>
+              <option value="discord">Discord Webhook</option>
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Webhook URL</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <input
+              type="text"
+              value={(data as WebhookNotifyNodeData).webhookUrl ?? ''}
+              onChange={(e) => updateField('webhookUrl', e.target.value)}
+              placeholder="https://hooks.slack.com/services/..."
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Message Template</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={4}
+              value={(data as WebhookNotifyNodeData).messageTemplate ?? ''}
+              onChange={(e) => updateField('messageTemplate', e.target.value)}
+              placeholder="Alert: {{input}}"
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+        </>
+      )}
+
+      {nodeType === 'rag_ingest' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Collection Name</label>
+            <input
+              type="text"
+              value={(data as RagIngestNodeData).collection ?? ''}
+              onChange={(e) => updateField('collection', e.target.value)}
+              placeholder="security-runbooks"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>Source Label</label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <input
+              type="text"
+              value={(data as RagIngestNodeData).source ?? ''}
+              onChange={(e) => updateField('source', e.target.value)}
+              placeholder="incident-runbook.md"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className={LABEL_CLASS}>Chunk Size</label>
+              <input
+                type="number"
+                min={100}
+                max={4000}
+                value={(data as RagIngestNodeData).chunkSize ?? 500}
+                onChange={(e) =>
+                  updateField('chunkSize', parseInt(e.target.value, 10) || 500)
+                }
+                className={`${INPUT_CLASS} mt-1 font-mono`}
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLASS}>Overlap</label>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                value={(data as RagIngestNodeData).chunkOverlap ?? 100}
+                onChange={(e) =>
+                  updateField(
+                    'chunkOverlap',
+                    parseInt(e.target.value, 10) || 100
+                  )
+                }
+                className={`${INPUT_CLASS} mt-1 font-mono`}
+              />
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={(data as RagIngestNodeData).replaceCollection ?? false}
+              onChange={(e) =>
+                updateField('replaceCollection', e.target.checked)
+              }
+              className="h-3.5 w-3.5 rounded border-border bg-canvas accent-purple-500"
+            />
+            <span>Replace existing chunks in collection</span>
+          </label>
+        </>
+      )}
+
+      {nodeType === 'rag_retrieve' && (
+        <>
+          <div>
+            <label className={LABEL_CLASS}>Collection Name</label>
+            <input
+              type="text"
+              value={(data as RagRetrieveNodeData).collection ?? ''}
+              onChange={(e) => updateField('collection', e.target.value)}
+              placeholder="security-runbooks"
+              className={`${INPUT_CLASS} mt-1 font-mono`}
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <label className={LABEL_CLASS}>
+                Query Override (Leave blank for {'{{input}}'})
+              </label>
+              <VariableHintBadge nodeId={nodeId} />
+            </div>
+            <textarea
+              rows={3}
+              value={(data as RagRetrieveNodeData).query ?? ''}
+              onChange={(e) => updateField('query', e.target.value)}
+              placeholder="Optional override; otherwise uses upstream {{input}}..."
+              className={`${INPUT_CLASS} mt-1`}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className={LABEL_CLASS}>Top K Chunks</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={(data as RagRetrieveNodeData).topK ?? 4}
+                onChange={(e) =>
+                  updateField('topK', parseInt(e.target.value, 10) || 4)
+                }
+                className={`${INPUT_CLASS} mt-1 font-mono`}
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLASS}>Min Similarity (0–1)</label>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                value={(data as RagRetrieveNodeData).minScore ?? 0.45}
+                onChange={(e) =>
+                  updateField('minScore', parseFloat(e.target.value) || 0.45)
+                }
+                className={`${INPUT_CLASS} mt-1 font-mono`}
+              />
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

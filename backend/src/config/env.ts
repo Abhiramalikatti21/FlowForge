@@ -8,8 +8,10 @@ export interface EnvConfig {
   llmProvider: 'gemini' | 'openai';
   geminiApiKey: string;
   geminiModel: string;
+  geminiEmbeddingModel: string;
   openaiApiKey: string;
   openaiModel: string;
+  openaiEmbeddingModel: string;
   openaiBaseUrl: string;
 }
 
@@ -24,7 +26,11 @@ export const env: EnvConfig = {
     process.env.LLM_PROVIDER?.toLowerCase() === 'openai' ? 'openai' : 'gemini',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
   geminiModel: process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite',
+  geminiEmbeddingModel:
+    process.env.GEMINI_EMBEDDING_MODEL ?? 'gemini-embedding-001',
   openaiApiKey: process.env.OPENAI_API_KEY ?? '',
   openaiModel: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
+  openaiEmbeddingModel:
+    process.env.OPENAI_EMBEDDING_MODEL ?? 'text-embedding-3-small',
   openaiBaseUrl: process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
 };

@@ -5,6 +5,8 @@ import type {
 } from '@flowforge/shared';
 import type { LLMProvider } from '../llm/provider.js';
 import type { NodeExecutorMap } from './executor.js';
+import { createRagNodeExecutors } from './ragNodes.js';
+import { createSecurityNodeExecutors } from './securityNodes.js';
 
 const MAX_FETCH_TEXT_LENGTH = 25_000;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -38,6 +40,8 @@ function cleanJsonFences(text: string): string {
 
 export function createNodeExecutors(llmProvider: LLMProvider): NodeExecutorMap {
   return {
+    ...createSecurityNodeExecutors(),
+    ...createRagNodeExecutors(llmProvider),
     http_fetch: async ({ resolvedData }) => {
       const data = resolvedData as HttpFetchNodeData;
       const targetUrl = (data.url ?? '').trim();

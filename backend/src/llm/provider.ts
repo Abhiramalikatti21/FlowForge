@@ -12,4 +12,5 @@ export interface LLMGenerateRequest {
 export interface LLMProvider {
   readonly name: string;
   generate(request: LLMGenerateRequest): Promise<string>;
+  embed(texts: string[], model?: string): Promise<number[][]>;
 }

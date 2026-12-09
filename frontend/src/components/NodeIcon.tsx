@@ -1,8 +1,15 @@
 import {
+  BellRing,
+  BookOpenCheck,
   Braces,
+  DatabaseZap,
   FileInput,
   GitBranch,
   Globe,
+  KeyRound,
+  Network,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Terminal,
 } from 'lucide-react';
@@ -27,5 +34,19 @@ export function NodeIcon({ type, className = 'h-4 w-4' }: NodeIconProps) {
       return <GitBranch className={className} />;
     case 'output':
       return <Terminal className={className} />;
+    case 'ssl_check':
+      return <ShieldCheck className={className} />;
+    case 'security_headers':
+      return <ShieldAlert className={className} />;
+    case 'dns_lookup':
+      return <Network className={className} />;
+    case 'secret_scan':
+      return <KeyRound className={className} />;
+    case 'webhook_notify':
+      return <BellRing className={className} />;
+    case 'rag_ingest':
+      return <DatabaseZap className={className} />;
+    case 'rag_retrieve':
+      return <BookOpenCheck className={className} />;
   }
 }

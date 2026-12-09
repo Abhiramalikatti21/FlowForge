@@ -23,6 +23,19 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
 
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow_started
   ON workflow_runs (workflow_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  collection TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  chunk_index INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  embedding JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_collection
+  ON knowledge_chunks (collection);
 `;
 
 export async function runMigrations(): Promise<void> {

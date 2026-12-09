@@ -187,6 +187,223 @@ export const STARTER_TEMPLATES: StarterWorkflowTemplate[] = [
       ],
     },
   },
+  {
+    key: 'domain-security-auditor',
+    name: 'Domain Security Posture Auditor',
+    description:
+      'Runs SSL Certificate, Security Headers, and DNS/SPF/DMARC checks in parallel, then synthesizes an executive security report.',
+    graph_json: {
+      nodes: [
+        {
+          id: 'domain_input',
+          type: 'input',
+          position: { x: 40, y: 200 },
+          data: {
+            label: 'Target Domain',
+            value: 'github.com',
+            inputFormat: 'text',
+          },
+        },
+        {
+          id: 'ssl_1',
+          type: 'ssl_check',
+          position: { x: 340, y: 50 },
+          data: {
+            label: 'SSL Certificate Check',
+            host: '{{input}}',
+            port: 443,
+          },
+        },
+        {
+          id: 'headers_1',
+          type: 'security_headers',
+          position: { x: 340, y: 200 },
+          data: {
+            label: 'Security Headers Audit',
+            url: 'https://{{input}}',
+          },
+        },
+        {
+          id: 'dns_1',
+          type: 'dns_lookup',
+          position: { x: 340, y: 350 },
+          data: {
+            label: 'DNS & Email Auth',
+            domain: '{{input}}',
+            checkEmailAuth: true,
+          },
+        },
+        {
+          id: 'llm_report',
+          type: 'llm_generate',
+          position: { x: 670, y: 200 },
+          data: {
+            label: 'Security Posture Report',
+            promptTemplate:
+              'Analyze these three security checks for {{domain_input.output}} and produce a crisp DevSecOps audit summary with Risk Level, Findings, and Top 3 Action Items:\n\n{{input}}',
+            systemInstruction:
+              'You are a principal cloud security engineer writing concise, actionable audit reports.',
+            temperature: 0.2,
+          },
+        },
+        {
+          id: 'out_report',
+          type: 'output',
+          position: { x: 970, y: 200 },
+          data: {
+            label: 'Security Audit Output',
+            format: 'markdown',
+          },
+        },
+      ],
+      edges: [
+        { id: 'e-dom-ssl', source: 'domain_input', target: 'ssl_1' },
+        { id: 'e-dom-hdr', source: 'domain_input', target: 'headers_1' },
+        { id: 'e-dom-dns', source: 'domain_input', target: 'dns_1' },
+        { id: 'e-ssl-llm', source: 'ssl_1', target: 'llm_report' },
+        { id: 'e-hdr-llm', source: 'headers_1', target: 'llm_report' },
+        { id: 'e-dns-llm', source: 'dns_1', target: 'llm_report' },
+        { id: 'e-llm-out', source: 'llm_report', target: 'out_report' },
+      ],
+    },
+  },
+  {
+    key: 'rag-document-ingest',
+    name: 'RAG Knowledge Base Ingest',
+    description:
+      'Chunks and embeds reference documentation or runbooks into PostgreSQL for grounded, low-hallucination Q&A.',
+    graph_json: {
+      nodes: [
+        {
+          id: 'doc_input',
+          type: 'input',
+          position: { x: 60, y: 180 },
+          data: {
+            label: 'Reference Document',
+            value:
+              'FlowForge Incident Runbook v2.1: If an SSL certificate has fewer than 14 days remaining, escalate to #secops-alerts immediately and rotate via cert-manager. Production APIs must enforce Strict-Transport-Security with max-age=31536000 and Content-Security-Policy.',
+            inputFormat: 'text',
+          },
+        },
+        {
+          id: 'rag_ingest_1',
+          type: 'rag_ingest',
+          position: { x: 380, y: 180 },
+          data: {
+            label: 'Embed & Store Chunks',
+            collection: 'security-runbooks',
+            source: 'incident-runbook-v2.1.md',
+            chunkSize: 500,
+            chunkOverlap: 100,
+            replaceCollection: true,
+          },
+        },
+        {
+          id: 'ingest_out',
+          type: 'output',
+          position: { x: 700, y: 180 },
+          data: {
+            label: 'Ingest Receipt',
+            format: 'json',
+          },
+        },
+      ],
+      edges: [
+        { id: 'e-doc-ing', source: 'doc_input', target: 'rag_ingest_1' },
+        { id: 'e-ing-out', source: 'rag_ingest_1', target: 'ingest_out' },
+      ],
+    },
+  },
+  {
+    key: 'rag-grounded-qa',
+    name: 'RAG Grounded Q&A (Anti-Hallucination)',
+    description:
+      'Retrieves cited chunks from PostgreSQL and blocks the LLM from guessing when similarity is below threshold.',
+    graph_json: {
+      nodes: [
+        {
+          id: 'qa_input',
+          type: 'input',
+          position: { x: 50, y: 200 },
+          data: {
+            label: 'User Question',
+            value: 'What is our SSL certificate escalation threshold?',
+            inputFormat: 'text',
+          },
+        },
+        {
+          id: 'rag_ret_1',
+          type: 'rag_retrieve',
+          position: { x: 330, y: 200 },
+          data: {
+            label: 'Retrieve Grounded Context',
+            collection: 'security-runbooks',
+            topK: 4,
+            minScore: 0.45,
+          },
+        },
+        {
+          id: 'cond_grounded',
+          type: 'condition',
+          position: { x: 610, y: 200 },
+          data: {
+            label: 'Context Found?',
+            operator: 'contains',
+            value: '[1]',
+            caseSensitive: false,
+          },
+        },
+        {
+          id: 'llm_grounded',
+          type: 'llm_generate',
+          position: { x: 900, y: 70 },
+          data: {
+            label: 'Grounded Answer',
+            promptTemplate:
+              'Question: {{qa_input.output}}\n\nRetrieved Context:\n{{input}}\n\nAnswer concisely using ONLY the retrieved context and cite [1], [2], etc.',
+            systemInstruction:
+              'You are a strict retrieval-grounded assistant. Never invent facts outside the provided context. If the answer is missing from context, say "I do not have enough information in the knowledge base."',
+            temperature: 0.1,
+          },
+        },
+        {
+          id: 'out_grounded',
+          type: 'output',
+          position: { x: 1180, y: 70 },
+          data: {
+            label: 'Cited Answer Output',
+            format: 'markdown',
+          },
+        },
+        {
+          id: 'out_fallback',
+          type: 'output',
+          position: { x: 900, y: 330 },
+          data: {
+            label: 'No Context Guardrail',
+            format: 'text',
+          },
+        },
+      ],
+      edges: [
+        { id: 'e-q-ret', source: 'qa_input', target: 'rag_ret_1' },
+        { id: 'e-ret-cond', source: 'rag_ret_1', target: 'cond_grounded' },
+        {
+          id: 'e-cond-t',
+          source: 'cond_grounded',
+          sourceHandle: 'true',
+          target: 'llm_grounded',
+        },
+        { id: 'e-llm-out', source: 'llm_grounded', target: 'out_grounded' },
+        {
+          id: 'e-cond-f',
+          source: 'cond_grounded',
+          sourceHandle: 'false',
+          target: 'out_fallback',
+        },
+      ],
+    },
+  },
 ];
 
 export async function seedStarterWorkflows(): Promise<void> {

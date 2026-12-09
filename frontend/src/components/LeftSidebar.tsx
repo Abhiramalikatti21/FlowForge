@@ -41,13 +41,89 @@ export function LeftSidebar({
         <section>
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Node Palette
+              Core Nodes
             </h2>
             <span className="text-[10px] text-slate-500">Drag or click</span>
           </div>
 
           <div className="space-y-1.5">
-            {NODE_PALETTE.map((node) => (
+            {NODE_PALETTE.filter((n) => n.category === 'core').map((node) => (
+              <div
+                key={node.type}
+                draggable
+                onDragStart={(e) => handleDragStart(e, node.type)}
+                onClick={() => onQuickAddNode(node.type)}
+                title="Drag onto canvas or click to add"
+                className="group flex cursor-grab items-center gap-2.5 rounded-lg border border-border bg-surface/70 px-2.5 py-2 transition hover:border-slate-500 hover:bg-surface active:cursor-grabbing"
+              >
+                <div
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${node.accentBg} ${node.accentText}`}
+                >
+                  <NodeIcon type={node.type} className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-slate-100">
+                    {node.title}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {node.shortDesc}
+                  </div>
+                </div>
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-slate-400" />
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Security & DevOps Nodes */}
+        <section>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-cyan-400/90">
+              Security &amp; DevOps
+            </h2>
+            <span className="text-[10px] text-slate-500">Drag or click</span>
+          </div>
+
+          <div className="space-y-1.5">
+            {NODE_PALETTE.filter((n) => n.category === 'security').map((node) => (
+              <div
+                key={node.type}
+                draggable
+                onDragStart={(e) => handleDragStart(e, node.type)}
+                onClick={() => onQuickAddNode(node.type)}
+                title="Drag onto canvas or click to add"
+                className="group flex cursor-grab items-center gap-2.5 rounded-lg border border-border bg-surface/70 px-2.5 py-2 transition hover:border-slate-500 hover:bg-surface active:cursor-grabbing"
+              >
+                <div
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${node.accentBg} ${node.accentText}`}
+                >
+                  <NodeIcon type={node.type} className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-slate-100">
+                    {node.title}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-400">
+                    {node.shortDesc}
+                  </div>
+                </div>
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-slate-600 group-hover:text-slate-400" />
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* RAG & Knowledge Nodes */}
+        <section>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-purple-400/90">
+              RAG &amp; Knowledge
+            </h2>
+            <span className="text-[10px] text-slate-500">Drag or click</span>
+          </div>
+
+          <div className="space-y-1.5">
+            {NODE_PALETTE.filter((n) => n.category === 'rag').map((node) => (
               <div
                 key={node.type}
                 draggable

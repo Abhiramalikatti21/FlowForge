@@ -23,6 +23,13 @@ const nodeTypes: NodeTypes = {
   extractor: CustomNode,
   condition: CustomNode,
   output: CustomNode,
+  ssl_check: CustomNode,
+  security_headers: CustomNode,
+  dns_lookup: CustomNode,
+  secret_scan: CustomNode,
+  webhook_notify: CustomNode,
+  rag_ingest: CustomNode,
+  rag_retrieve: CustomNode,
 };
 
 interface WorkflowCanvasProps {

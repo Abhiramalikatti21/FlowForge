@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { WorkflowGraph } from '@flowforge/shared';
+import { knowledgeRepo } from '../db/knowledgeRepo.js';
 import { STARTER_TEMPLATES } from '../db/seed.js';
 import {
   createWorkflow,
@@ -28,6 +29,20 @@ export function registerWorkflowRoutes(
   app.get('/api/templates', async () => {
     return STARTER_TEMPLATES;
   });
+
+  app.get('/api/knowledge', async () => {
+    return knowledgeRepo.listCollections();
+  });
+
+  app.delete<{ Params: { collection: string } }>(
+    '/api/knowledge/:collection',
+    async (request) => {
+      const deleted = await knowledgeRepo.deleteCollection(
+        request.params.collection
+      );
+      return { collection: request.params.collection, deleted };
+    }
+  );
 
   app.get('/api/workflows', async () => {
     return listWorkflows();

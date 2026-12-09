@@ -12,28 +12,45 @@ interface OpenAIChatResponse {
   };
 }
 
+interface OpenAIEmbeddingsResponse {
+  data?: Array<{
+    index: number;
+    embedding: number[];
+  }>;
+  error?: {
+    message?: string;
+  };
+}
+
 export class OpenAIProvider implements LLMProvider {
   public readonly name = 'openai';
   private readonly apiKey: string;
   private readonly defaultModel: string;
+  private readonly defaultEmbeddingModel: string;
   private readonly baseUrl: string;
 
   constructor(
     apiKey: string = env.openaiApiKey,
     defaultModel: string = env.openaiModel,
-    baseUrl: string = env.openaiBaseUrl
+    baseUrl: string = env.openaiBaseUrl,
+    defaultEmbeddingModel: string = env.openaiEmbeddingModel
   ) {
     this.apiKey = apiKey.trim();
     this.defaultModel = defaultModel;
     this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.defaultEmbeddingModel = defaultEmbeddingModel;
   }
 
-  async generate(request: LLMGenerateRequest): Promise<string> {
+  private assertKey(): void {
     if (!this.apiKey || this.apiKey === 'your_openai_api_key_here') {
       throw new Error(
         'OPENAI_API_KEY is missing or unconfigured. Add a valid OPENAI_API_KEY to your environment and restart the backend.'
       );
     }
+  }
+
+  async generate(request: LLMGenerateRequest): Promise<string> {
+    this.assertKey();
 
     const model = request.model?.trim() || this.defaultModel;
     const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
@@ -85,5 +102,40 @@ export class OpenAIProvider implements LLMProvider {
     }
 
     return text;
+  }
+
+  async embed(texts: string[], model?: string): Promise<number[][]> {
+    if (texts.length === 0) {
+      return [];
+    }
+    this.assertKey();
+
+    const response = await fetch(`${this.baseUrl}/embeddings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: model?.trim() || this.defaultEmbeddingModel,
+        input: texts,
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    const payload = (await response.json()) as OpenAIEmbeddingsResponse;
+    if (!response.ok) {
+      throw new Error(
+        `OpenAI Embeddings error (${response.status}): ${
+          payload.error?.message || response.statusText
+        }`
+      );
+    }
+
+    const sorted = [...(payload.data ?? [])].sort((a, b) => a.index - b.index);
+    if (sorted.length !== texts.length) {
+      throw new Error('OpenAI Embeddings returned unexpected vector count.');
+    }
+    return sorted.map((item) => item.embedding);
   }
 }

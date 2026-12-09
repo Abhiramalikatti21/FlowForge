@@ -6,14 +6,17 @@ export class GeminiProvider implements LLMProvider {
   public readonly name = 'gemini';
   private readonly apiKey: string;
   private readonly defaultModel: string;
+  private readonly defaultEmbeddingModel: string;
   private client: GoogleGenAI | null = null;
 
   constructor(
     apiKey: string = env.geminiApiKey,
-    defaultModel: string = env.geminiModel
+    defaultModel: string = env.geminiModel,
+    defaultEmbeddingModel: string = env.geminiEmbeddingModel
   ) {
     this.apiKey = apiKey.trim();
     this.defaultModel = defaultModel;
+    this.defaultEmbeddingModel = defaultEmbeddingModel;
   }
 
   private getClient(): GoogleGenAI {
@@ -50,5 +53,47 @@ export class GeminiProvider implements LLMProvider {
       throw new Error('Gemini API returned an empty response.');
     }
     return text;
+  }
+
+  async embed(texts: string[], model?: string): Promise<number[][]> {
+    if (texts.length === 0) {
+      return [];
+    }
+
+    const ai = this.getClient();
+    const primary = model?.trim() || this.defaultEmbeddingModel;
+    const candidates = Array.from(
+      new Set([primary, 'gemini-embedding-001', 'text-embedding-004'])
+    );
+
+    let lastError: unknown = null;
+    for (const candidateModel of candidates) {
+      try {
+        const response = await ai.models.embedContent({
+          model: candidateModel,
+          contents: texts,
+        });
+        const vectors = (response.embeddings ?? []).map(
+          (item) => item.values ?? []
+        );
+        if (vectors.length !== texts.length || vectors.some((v) => v.length === 0)) {
+          throw new Error(
+            `Gemini embedding model "${candidateModel}" returned incomplete vectors.`
+          );
+        }
+        return vectors;
+      } catch (err) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        // Only try fallback model on 404 / model-not-found errors
+        if (!/404|not found/i.test(msg)) {
+          throw err;
+        }
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Gemini embedding failed.');
   }
 }
