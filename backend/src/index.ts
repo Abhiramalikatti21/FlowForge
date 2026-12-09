@@ -4,6 +4,12 @@ import websocket from '@fastify/websocket';
 import { env } from './config/env.js';
 import { pool, waitForDatabase } from './db/pool.js';
 import { runMigrations } from './db/migrate.js';
+import { seedStarterWorkflows } from './db/seed.js';
+import { createNodeExecutors } from './engine/nodes.js';
+import { GeminiProvider } from './llm/gemini.js';
+import { registerWorkflowRoutes } from './routes/workflows.js';
+import { registerWsRoutes } from './routes/ws.js';
+import { RunManager } from './services/runManager.js';
 
 export async function buildApp() {
   const app = Fastify({
@@ -16,6 +22,10 @@ export async function buildApp() {
   });
 
   await app.register(websocket);
+
+  const llmProvider = new GeminiProvider();
+  const executors = createNodeExecutors(llmProvider);
+  const runManager = new RunManager(executors);
 
   app.get('/health', async (_request, reply) => {
     try {
@@ -31,12 +41,16 @@ export async function buildApp() {
     }
   });
 
+  registerWorkflowRoutes(app, runManager);
+  registerWsRoutes(app, runManager);
+
   return app;
 }
 
 async function start() {
   await waitForDatabase();
   await runMigrations();
+  await seedStarterWorkflows();
 
   const app = await buildApp();
 
