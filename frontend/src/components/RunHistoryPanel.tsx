@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { WorkflowRunRecord } from '@flowforge/shared';
+import { ResizeHandle } from './ResizeHandle';
 
 export interface LiveLogEntry {
   id: string;
@@ -25,6 +27,22 @@ interface RunHistoryPanelProps {
   selectedRunId: string | null;
   onSelectRun: (run: WorkflowRunRecord) => void;
   onClearSelectedRun: () => void;
+}
+
+const STREAM_SPLIT_STORAGE_KEY = 'flowforge.streamSplitPercent';
+const DEFAULT_STREAM_PERCENT = 38;
+
+function loadSavedStreamPercent(): number {
+  try {
+    const raw = localStorage.getItem(STREAM_SPLIT_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 15 && parsed <= 85) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return DEFAULT_STREAM_PERCENT;
 }
 
 function formatTime(iso: string): string {
@@ -77,13 +95,38 @@ export function RunHistoryPanel({
   onSelectRun,
   onClearSelectedRun,
 }: RunHistoryPanelProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [streamPercent, setStreamPercent] = useState<number>(
+    loadSavedStreamPercent
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STREAM_SPLIT_STORAGE_KEY, String(streamPercent));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [streamPercent]);
+
+  const handleResizeDelta = (deltaPx: number) => {
+    const height = containerRef.current?.clientHeight ?? 0;
+    if (height <= 0) return;
+    const deltaPercent = (deltaPx / height) * 100;
+    setStreamPercent((prev) =>
+      Math.min(82, Math.max(15, Number((prev + deltaPercent).toFixed(2))))
+    );
+  };
+
   const selectedRun = runs.find((r) => r.id === selectedRunId) ?? null;
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
+    <div ref={containerRef} className="flex flex-1 flex-col overflow-hidden">
       {/* Live Execution Log Stream */}
-      <section className="flex max-h-[45%] flex-col border-b border-border">
-        <div className="flex items-center justify-between px-4 py-2.5">
+      <section
+        style={{ height: `${streamPercent}%` }}
+        className="flex min-h-[88px] shrink-0 flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between px-4 py-2.5">
           <div className="flex items-center gap-1.5">
             <Activity
               className={`h-3.5 w-3.5 ${
@@ -151,9 +194,16 @@ export function RunHistoryPanel({
         </div>
       </section>
 
+      <ResizeHandle
+        direction="horizontal"
+        onResizeDelta={handleResizeDelta}
+        onReset={() => setStreamPercent(DEFAULT_STREAM_PERCENT)}
+        title="Drag to resize Live Execution Stream & Run History (double-click to reset)"
+      />
+
       {/* Past Run History */}
-      <section className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center justify-between px-4 py-2.5">
+      <section className="flex min-h-[120px] flex-1 flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between px-4 py-2.5">
           <div className="flex items-center gap-1.5">
             <History className="h-3.5 w-3.5 text-slate-400" />
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
@@ -236,7 +286,7 @@ export function RunHistoryPanel({
                             </span>
                           </div>
                           {log.output && (
-                            <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap font-mono text-[10px] text-slate-300">
+                            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-slate-300">
                               {log.output}
                             </pre>
                           )}

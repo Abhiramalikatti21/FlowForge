@@ -6,6 +6,7 @@ import { NODE_PALETTE } from '../constants/nodes';
 import { NodeIcon } from './NodeIcon';
 
 interface LeftSidebarProps {
+  width: number;
   workflows: WorkflowRecord[];
   templates: StarterTemplateDto[];
   activeWorkflowId: string | null;
@@ -16,6 +17,7 @@ interface LeftSidebarProps {
 }
 
 export function LeftSidebar({
+  width,
   workflows,
   templates,
   activeWorkflowId,
@@ -30,7 +32,10 @@ export function LeftSidebar({
   };
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-panel">
+    <aside
+      style={{ width }}
+      className="flex shrink-0 flex-col bg-panel"
+    >
       <div className="flex-1 overflow-y-auto p-3 space-y-5">
         {/* Draggable Node Palette */}
         <section>

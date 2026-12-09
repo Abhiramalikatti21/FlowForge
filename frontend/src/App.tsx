@@ -20,6 +20,7 @@ import type {
 import { ApiError, WS_URL, api, type StarterTemplateDto } from './api/client';
 import type { FlowNode } from './components/CustomNode';
 import { LeftSidebar } from './components/LeftSidebar';
+import { ResizeHandle } from './components/ResizeHandle';
 import { RightSidebar } from './components/RightSidebar';
 import type { LiveLogEntry } from './components/RunHistoryPanel';
 import {
@@ -75,6 +76,24 @@ function toSharedGraph(nodes: FlowNode[], edges: Edge[]): WorkflowGraph {
   };
 }
 
+const LEFT_WIDTH_KEY = 'flowforge.leftSidebarWidth';
+const RIGHT_WIDTH_KEY = 'flowforge.rightSidebarWidth';
+const DEFAULT_LEFT_WIDTH = 264;
+const DEFAULT_RIGHT_WIDTH = 380;
+
+function loadSavedWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
+
 function mapRunLogsToNodeStates(
   run: WorkflowRunRecord
 ): Record<string, NodeRuntimeState> {
@@ -116,6 +135,28 @@ function FlowForgeWorkspace() {
   const [runs, setRuns] = useState<WorkflowRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [leftWidth, setLeftWidth] = useState<number>(() =>
+    loadSavedWidth(LEFT_WIDTH_KEY, DEFAULT_LEFT_WIDTH, 200, 440)
+  );
+  const [rightWidth, setRightWidth] = useState<number>(() =>
+    loadSavedWidth(RIGHT_WIDTH_KEY, DEFAULT_RIGHT_WIDTH, 280, 680)
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LEFT_WIDTH_KEY, String(leftWidth));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [leftWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RIGHT_WIDTH_KEY, String(rightWidth));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [rightWidth]);
 
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -703,6 +744,7 @@ function FlowForgeWorkspace() {
 
         <div className="flex min-h-0 flex-1">
           <LeftSidebar
+            width={leftWidth}
             workflows={workflows}
             templates={templates}
             activeWorkflowId={activeWorkflowId}
@@ -710,6 +752,15 @@ function FlowForgeWorkspace() {
             onDeleteWorkflow={(id) => void handleDeleteWorkflow(id)}
             onLoadTemplate={(tmpl) => void handleLoadTemplate(tmpl)}
             onQuickAddNode={handleQuickAddNode}
+          />
+
+          <ResizeHandle
+            direction="vertical"
+            onResizeDelta={(delta) =>
+              setLeftWidth((w) => Math.min(440, Math.max(200, w + delta)))
+            }
+            onReset={() => setLeftWidth(DEFAULT_LEFT_WIDTH)}
+            title="Drag to resize left sidebar (double-click to reset)"
           />
 
           <WorkflowCanvas
@@ -725,7 +776,17 @@ function FlowForgeWorkspace() {
             onDropNewNode={addNodeAtPosition}
           />
 
+          <ResizeHandle
+            direction="vertical"
+            onResizeDelta={(delta) =>
+              setRightWidth((w) => Math.min(680, Math.max(280, w - delta)))
+            }
+            onReset={() => setRightWidth(DEFAULT_RIGHT_WIDTH)}
+            title="Drag to resize right inspector panel (double-click to reset)"
+          />
+
           <RightSidebar
+            width={rightWidth}
             selectedNode={selectedNode}
             showHistory={showHistory}
             onUpdateNodeData={handleUpdateNodeData}

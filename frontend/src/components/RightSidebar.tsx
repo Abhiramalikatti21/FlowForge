@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Trash2 } from 'lucide-react';
 import type {
   NodeType,
@@ -10,9 +10,11 @@ import { useNodeRuntimeState } from '../context/ExecutionContext';
 import type { FlowNode } from './CustomNode';
 import { NodeConfigForm } from './NodeConfigForm';
 import { NodeIcon } from './NodeIcon';
+import { ResizeHandle } from './ResizeHandle';
 import { RunHistoryPanel, type LiveLogEntry } from './RunHistoryPanel';
 
 interface RightSidebarProps {
+  width: number;
   selectedNode: FlowNode | null;
   showHistory: boolean;
   onUpdateNodeData: (nodeId: string, nextData: WorkflowNodeData) => void;
@@ -25,7 +27,24 @@ interface RightSidebarProps {
   onClearSelectedRun: () => void;
 }
 
+const INSPECTOR_SPLIT_STORAGE_KEY = 'flowforge.inspectorSplitPercent';
+const DEFAULT_INSPECTOR_PERCENT = 54;
+
+function loadSavedInspectorPercent(): number {
+  try {
+    const raw = localStorage.getItem(INSPECTOR_SPLIT_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 20 && parsed <= 85) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return DEFAULT_INSPECTOR_PERCENT;
+}
+
 export function RightSidebar({
+  width,
   selectedNode,
   showHistory,
   onUpdateNodeData,
@@ -38,7 +57,28 @@ export function RightSidebar({
   onClearSelectedRun,
 }: RightSidebarProps) {
   const [copied, setCopied] = useState(false);
+  const [configPercent, setConfigPercent] = useState<number>(
+    loadSavedInspectorPercent
+  );
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const runtime = useNodeRuntimeState(selectedNode?.id ?? '');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(INSPECTOR_SPLIT_STORAGE_KEY, String(configPercent));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [configPercent]);
+
+  const handleResizeInspector = (deltaPx: number) => {
+    const height = bodyRef.current?.clientHeight ?? 0;
+    if (height <= 0) return;
+    const deltaPercent = (deltaPx / height) * 100;
+    setConfigPercent((prev) =>
+      Math.min(82, Math.max(20, Number((prev + deltaPercent).toFixed(2))))
+    );
+  };
 
   const handleCopyOutput = async (text: string) => {
     try {
@@ -52,7 +92,10 @@ export function RightSidebar({
 
   if (showHistory || !selectedNode) {
     return (
-      <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-panel lg:w-96">
+      <aside
+        style={{ width }}
+        className="flex shrink-0 flex-col bg-panel"
+      >
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
           <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Execution &amp; History
@@ -80,7 +123,10 @@ export function RightSidebar({
   const meta = NODE_META_MAP[nodeType];
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-border bg-panel lg:w-96">
+    <aside
+      style={{ width }}
+      className="flex shrink-0 flex-col bg-panel"
+    >
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
         <div className="flex min-w-0 items-center gap-2">
           <div
@@ -103,31 +149,42 @@ export function RightSidebar({
         </button>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
-        {/* Node ID & Template Reference */}
-        <div className="rounded-lg border border-border/80 bg-surface/50 px-3 py-2">
-          <div className="flex items-center justify-between text-[10px] text-slate-400">
-            <span>Node ID</span>
-            <span className="font-mono text-indigo-300">
-              {`{{${selectedNode.id}.output}}`}
-            </span>
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Top Resizable Config Pane */}
+        <div
+          style={{ height: `${configPercent}%` }}
+          className="min-h-[120px] shrink-0 space-y-4 overflow-y-auto p-4"
+        >
+          <div className="rounded-lg border border-border/80 bg-surface/50 px-3 py-2">
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span>Node ID</span>
+              <span className="font-mono text-indigo-300">
+                {`{{${selectedNode.id}.output}}`}
+              </span>
+            </div>
+            <div className="mt-0.5 font-mono text-xs font-medium text-slate-200">
+              {selectedNode.id}
+            </div>
           </div>
-          <div className="mt-0.5 font-mono text-xs font-medium text-slate-200">
-            {selectedNode.id}
-          </div>
+
+          <NodeConfigForm
+            nodeId={selectedNode.id}
+            nodeType={nodeType}
+            data={selectedNode.data}
+            onChange={(nextData) => onUpdateNodeData(selectedNode.id, nextData)}
+          />
         </div>
 
-        {/* Dynamic Node Configuration Form */}
-        <NodeConfigForm
-          nodeId={selectedNode.id}
-          nodeType={nodeType}
-          data={selectedNode.data}
-          onChange={(nextData) => onUpdateNodeData(selectedNode.id, nextData)}
+        <ResizeHandle
+          direction="horizontal"
+          onResizeDelta={handleResizeInspector}
+          onReset={() => setConfigPercent(DEFAULT_INSPECTOR_PERCENT)}
+          title="Drag to resize Config & Output Inspector (double-click to reset)"
         />
 
-        {/* Execution Output / Error Preview */}
-        <div className="border-t border-border pt-4">
-          <div className="flex items-center justify-between">
+        {/* Bottom Resizable Output / Error Inspector */}
+        <div className="flex min-h-[120px] flex-1 flex-col overflow-hidden p-4">
+          <div className="flex shrink-0 items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 {nodeType === 'output'
@@ -163,16 +220,17 @@ export function RightSidebar({
           </div>
 
           {runtime.error ? (
-            <div className="mt-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <div className="mt-2 flex-1 overflow-auto rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
               {runtime.error}
             </div>
           ) : runtime.output !== undefined ? (
-            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
+            <pre className="mt-2 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-canvas p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
               {runtime.output || '(empty output)'}
             </pre>
           ) : (
             <p className="mt-2 rounded-lg border border-dashed border-border p-3 text-center text-[11px] text-slate-500">
-              Status: <span className="font-mono text-slate-400">{runtime.status}</span>
+              Status:{' '}
+              <span className="font-mono text-slate-400">{runtime.status}</span>
               . Run the workflow to inspect output here.
             </p>
           )}
