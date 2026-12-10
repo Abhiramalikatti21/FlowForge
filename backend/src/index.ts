@@ -18,9 +18,14 @@ export async function buildApp() {
     logger: true,
   });
 
+  const allowedOrigins = env.corsOrigin
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   await app.register(cors, {
-    origin: env.corsOrigin === '*' ? true : env.corsOrigin.split(','),
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    origin: env.corsOrigin.trim() === '*' ? true : allowedOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
 
   await app.register(websocket);

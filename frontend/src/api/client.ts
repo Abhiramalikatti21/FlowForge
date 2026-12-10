@@ -4,10 +4,14 @@ import type {
   WorkflowRunRecord,
 } from '@flowforge/shared';
 
-export const API_URL = (import.meta.env.VITE_API_URL ?? '').trim();
+export const API_URL = (import.meta.env.VITE_API_URL ?? '')
+  .trim()
+  .replace(/\/+$/, '');
 
 export const WS_URL = (() => {
-  const configured = (import.meta.env.VITE_WS_URL ?? '').trim();
+  const configured = (import.meta.env.VITE_WS_URL ?? '')
+    .trim()
+    .replace(/\/+$/, '');
   if (configured) {
     return configured;
   }

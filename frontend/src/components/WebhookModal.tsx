@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Copy, Loader2, Send, Webhook, X } from 'lucide-react';
-import { api } from '../api/client';
+import { API_URL, api } from '../api/client';
 
 interface WebhookModalProps {
   isOpen: boolean;
@@ -48,8 +48,9 @@ export function WebhookModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
+  const webhookBaseUrl = API_URL || window.location.origin;
   const webhookUrl = workflowId
-    ? `${window.location.origin}/api/hooks/${workflowId}`
+    ? `${webhookBaseUrl}/api/hooks/${workflowId}`
     : '';
   const compactPayload = (() => {
     try {
